@@ -1,0 +1,27 @@
+From 96135fdb4bb790e2c5e13f265a2791e4b8fe4496 Mon Sep 17 00:00:00 2001
+From: Thomas Haederle <thomas.haederle@portiafrances.com>
+Date: Mon, 9 Mar 2026 21:33:55 +0000
+Subject: [PATCH 1/2] Expose additional read_parquet parameters in datasource
+ settings
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Adds three new options to the Parquet Reader Parameters tab:
+
+- union_by_name (default: false) — unify columns by name when reading
+  multiple files with different schemas; consistent with the same option
+  already exposed for CSV and JSON readers
+- file_row_number (default: false) — adds a file_row_number column with
+  the zero-based row index within the source file
+- hive_types_autocast (default: true) — controls whether Hive partition
+  column values are automatically cast to their detected types; only
+  relevant when hive_partitioning is enabled
+
+The camelCase→snake_case key conversion in DatasourceSettings already
+handles these automatically so no serialisation changes are needed.
+
+Closes #392
+
+Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>
+---

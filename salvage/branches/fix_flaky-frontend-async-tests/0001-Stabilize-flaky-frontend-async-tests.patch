@@ -1,0 +1,6 @@
+From b34b29c375a1b88d5b7bab12773d80a90e001f6c Mon Sep 17 00:00:00 2001
+From: Thomas Haederle <thomas.haederle@portiafrances.com>
+Date: Sat, 7 Mar 2026 02:25:56 +0000
+Subject: [PATCH] Stabilize flaky frontend async tests
+
+---

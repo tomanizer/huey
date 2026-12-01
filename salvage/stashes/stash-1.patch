@@ -1,0 +1,16 @@
+diff --git a/tests/ui/remote-mode.spec.js b/tests/ui/remote-mode.spec.js
+index 643c558..fec70f5 100644
+--- a/tests/ui/remote-mode.spec.js
++++ b/tests/ui/remote-mode.spec.js
+@@ -62,8 +62,9 @@ test.describe('Remote mode UI', () => {
+     await page.locator('#remoteDatasourceDatasetId').fill('trades_v1');
+     await page.locator('#promptDialogAcceptButton').click();
+     await expect(page.locator('details[data-grouptype="remote"]')).toBeVisible({ timeout: 15000 });
+-    await page.locator('details[data-grouptype="remote"]').first().locator('summary').click();
+-    await page.locator('details[data-grouptype="remote"] .analyzeActionButton').first().click();
++    const remoteDatasourceNode = page.getByRole('treeitem', { name: /trades_v1/ }).first();
++    await remoteDatasourceNode.locator('summary').click();
++    await remoteDatasourceNode.locator('.analyzeActionButton').click();
+     await expect(page.locator('#attributeUi')).toBeVisible({ timeout: 15000 });
+     await expect(page.locator('#attributeUi details[data-column_name="symbol"]')).toBeVisible({ timeout: 10000 });
+     await expect(page.locator('#attributeUi details[data-column_name="volume"]')).toBeVisible({ timeout: 10000 });

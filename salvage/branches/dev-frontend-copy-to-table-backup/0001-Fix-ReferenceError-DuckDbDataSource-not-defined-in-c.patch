@@ -1,0 +1,12 @@
+From 329712fc6a9b4bb4145726a0f617e0ed8832c0c0 Mon Sep 17 00:00:00 2001
+From: Thomas Haederle <thomas.haederle@portiafrances.com>
+Date: Tue, 10 Mar 2026 00:46:34 +0000
+Subject: [PATCH 1/9] Fix ReferenceError: DuckDbDataSource not defined in
+ copy-to-table
+
+DuckDbDataSource was used in #contextMenuCopyClicked to check the
+datasource type but was never imported, causing a ReferenceError
+whenever the user triggered copy-to-table from the pivot context menu.
+
+Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>
+---
