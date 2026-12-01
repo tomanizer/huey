@@ -23,7 +23,7 @@ Start here for complete backend documentation:
 
 Frontend tooling (Vite, Vitest, Playwright) requires:
 
-- **Node.js 20+**
+- **Node.js 20+** (24 LTS recommended; pinned in `.nvmrc`)
 - **npm 10+**
 
 If you use nvm:

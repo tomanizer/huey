@@ -37,8 +37,8 @@ function buildErrorMessage(nodeVersion, npmVersion, errors) {
   lines.push(
     '',
     'Suggested fix:',
-    '  1) nvm install 20',
-    '  2) nvm use 20',
+    '  1) fnm use   (or: nvm install && nvm use) — reads .nvmrc',
+    '  2) node -v   (expect v24.x)',
     '  3) npm ci',
     ''
   );
