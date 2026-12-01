@@ -17,7 +17,7 @@ describe('Node runtime preflight', () => {
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Node.js 20+ is required');
-    expect(result.stderr).toContain('nvm install 20');
+    expect(result.stderr).toContain('reads .nvmrc');
   });
 
   it('passes when Node and npm satisfy the baseline', () => {
