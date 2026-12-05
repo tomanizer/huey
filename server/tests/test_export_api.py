@@ -291,6 +291,29 @@ class TestExportFormats:
         assert {"symbol", "total_volume"} <= set(parsed[0].keys())
 
 
+    def test_ndjson_writes_nan_measures_as_null(self, client: TestClient, nan_skewness_rows) -> None:
+        """Python's json.dumps would write a bare NaN token, which is not valid JSON."""
+        body = _valid_body(date_range={"type": "single", "date": nan_skewness_rows["date"]})
+        body["query"]["format"] = "ndjson"
+        body["query"]["axes"]["measures"] = [
+            {"field": "volume", "aggregation": "skewness", "alias": "skew_volume"}
+        ]
+
+        response = client.post(_submit_path(), json=body)
+        assert response.status_code == 202
+        export_id = response.json()["export_id"]
+        _wait_for_complete(client, export_id)
+
+        text = client.get(_file_path(export_id)).text
+        assert "NaN" not in text
+
+        def _reject(token: str) -> None:
+            raise ValueError(f"non-standard JSON constant {token}")
+
+        parsed = [json.loads(line, parse_constant=_reject) for line in text.splitlines() if line]
+        assert parsed == [{"symbol": nan_skewness_rows["symbol"], "skew_volume": None}]
+
+
 class TestExportErrors:
     def test_dataset_not_found(self, client: TestClient) -> None:
         r = client.post(_submit_path("nonexistent"), json=_valid_body())

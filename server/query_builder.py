@@ -25,6 +25,7 @@ from server.relation_builder import build_base_relation, required_relation_colum
 from server.utils import quote_identifier as _quote
 
 _NUMERIC_TYPES = {
+    # DuckDB canonical names
     "TINYINT",
     "SMALLINT",
     "INTEGER",
@@ -38,10 +39,23 @@ _NUMERIC_TYPES = {
     "REAL",
     "DOUBLE",
     "FLOAT",
+    # DuckDB / SQL aliases
+    "INT",
+    "INT1",
+    "INT2",
+    "INT4",
+    "SHORT",
+    "LONG",
+    "SIGNED",
+    "FLOAT4",
+    "FLOAT8",
+    "DOUBLE PRECISION",
+    "NUMBER",
+    # Arrow / dataset-YAML vocabulary
     "INT64",
     "INT32",
     "INT16",
-    "INT8",
+    "INT8",  # Arrow int8; also DuckDB alias for BIGINT
     "UINT64",
     "UINT32",
     "UINT16",
@@ -77,14 +91,14 @@ def _get_schema_field_types(dataset_id: str) -> dict[str, str]:
 def _normalize_type_name(type_name: str | None) -> str:
     if not type_name:
         return ""
-    return str(type_name).upper().strip()
+    return " ".join(str(type_name).upper().split())
 
 
 def _is_numeric_type(type_name: str | None) -> bool:
     normalized = _normalize_type_name(type_name)
     if normalized in _NUMERIC_TYPES:
         return True
-    if normalized.startswith(("DECIMAL", "NUMERIC", "FLOAT")):
+    if normalized.startswith(("DECIMAL", "NUMERIC", "NUMBER", "FLOAT")):
         return True
     return False
 
@@ -106,8 +120,10 @@ def _validate_measure_specs(
     for index, measure in enumerate(measures):
         field_type = schema_field_types.get(measure.field)
         aggregation = measure.aggregation
+        # Without a declared type we cannot tell; let DuckDB decide (pre-#427 behaviour).
+        type_known = bool(_normalize_type_name(field_type))
 
-        if aggregation in _NUMERIC_ONLY_AGGREGATIONS and not _is_numeric_type(field_type):
+        if type_known and aggregation in _NUMERIC_ONLY_AGGREGATIONS and not _is_numeric_type(field_type):
             aggregation_errors.append(
                 {
                     "loc": [*loc_prefix, index, "aggregation"],
@@ -116,7 +132,7 @@ def _validate_measure_specs(
                     "ctx": {"aggregation": aggregation, "field": measure.field, "field_type": field_type},
                 }
             )
-        elif aggregation in _BOOLEAN_ONLY_AGGREGATIONS and not _is_boolean_type(field_type):
+        elif type_known and aggregation in _BOOLEAN_ONLY_AGGREGATIONS and not _is_boolean_type(field_type):
             aggregation_errors.append(
                 {
                     "loc": [*loc_prefix, index, "aggregation"],

@@ -26,6 +26,7 @@ from server.errors import (
 from server.export_store import ExportJob, ExportJobStore
 from server.models import ExportRequest
 from server.query_builder import build_export_sql
+from server.utils import json_safe_value
 
 logger = logging.getLogger("query_service.export")
 
@@ -181,7 +182,14 @@ class ExportService:
                                 header: value
                                 for header, value in zip(headers, row, strict=False)
                             }
-                            ndjson_file.write(json.dumps(record, default=str, ensure_ascii=False))
+                            ndjson_file.write(
+                                json.dumps(
+                                    json_safe_value(record),
+                                    default=str,
+                                    ensure_ascii=False,
+                                    allow_nan=False,
+                                )
+                            )
                             ndjson_file.write("\n")
                     row_count = len(rows)
                 elif fmt == "duckdb":

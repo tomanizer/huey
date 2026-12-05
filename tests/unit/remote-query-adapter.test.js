@@ -123,16 +123,31 @@ describe('RemoteQueryAdapter', () => {
       { columnName: 'volume', aggregator: 'distinct count' },
       { columnName: 'flag', aggregator: 'count if true' },
       { columnName: 'symbol', aggregator: 'unique values' },
-      { columnName: 'volume', aggregator: 'histogram' },
     ]);
 
     expect(query.axes.measures.map((measure) => measure.aggregation)).toEqual([
       'distinct_count',
       'count_if_true',
-      'unique_list',
-      'histogram'
+      'unique_list'
     ]);
   });
+
+  test.each(['first', 'last', 'histogram'])(
+    'rejects %s on the client because the API cannot serve it',
+    (aggregator) => {
+      const queryModel = {
+        getRowsAxis: () => ({ getItems: () => [] }),
+        getColumnsAxis: () => ({ getItems: () => [] }),
+        getFiltersAxis: () => ({ getItems: () => [] }),
+      };
+
+      expect(() => {
+        RemoteQueryAdapter.createRemoteCellsQuery(queryModel, 1, 1, [
+          { columnName: 'volume', aggregator },
+        ]);
+      }).toThrow(`does not support aggregator "${aggregator}"`);
+    }
+  );
 
   test('throws on unknown aggregator name', () => {
     const queryModel = {

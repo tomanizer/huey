@@ -262,3 +262,23 @@ def test_cells_executes_sql_exactly_once(monkeypatch, client: TestClient) -> Non
         "Expected exactly 2 SQL executions for /api/v1/datasets/{dataset_id}/query/cells, "
         f"got {call_count['n']}"
     )
+
+
+
+def test_query_cells_nan_measure_serializes_as_null(client: TestClient, nan_skewness_rows) -> None:
+    """SKEWNESS over constant values is NaN in DuckDB; the response must be 200 with null, not 500."""
+    body = {
+        "date_range": {"type": "single", "date": nan_skewness_rows["date"]},
+        "axes": {
+            "rows": [{"field": "symbol"}],
+            "columns": [],
+            "measures": [
+                {"field": "volume", "aggregation": "sum", "alias": "sum_volume"},
+                {"field": "volume", "aggregation": "skewness", "alias": "skew_volume"},
+            ],
+        },
+    }
+    r = client.post("/api/v1/datasets/trades_v1/query/cells", json=body)
+    assert r.status_code == 200, r.text
+    cells = r.json()["cells"]
+    assert cells == [{"row": 0, "col": 0, "sum_volume": 1500, "skew_volume": None}]

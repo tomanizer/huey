@@ -314,6 +314,46 @@ class TestBuildCellsSql:
         with pytest.raises(AggregationNotSupportedError):
             build_cells_sql("trades_v1", query, DR_SINGLE, SCHEMA_FIELDS)
 
+    @pytest.mark.parametrize(
+        "declared_type",
+        [
+            "int", "INT", "int4", "int8", "long", "short", "number", "NUMBER(10,2)",
+            "double precision", "DOUBLE  PRECISION", "float4", "float8", "numeric",
+            "decimal(18,2)", "bigint", "int64", "float64", "uint32",
+        ],
+    )
+    def test_numeric_aggregation_accepts_declared_numeric_aliases(
+        self, monkeypatch: pytest.MonkeyPatch, declared_type: str
+    ) -> None:
+        schema = {"fields": [{"name": "symbol", "type": "string"}, {"name": "amount", "type": declared_type}]}
+        monkeypatch.setattr("server.query_builder.datasets.get_schema", lambda _dataset_id: schema)
+        query = CellsQueryBody(
+            axes={
+                "rows": [{"field": "symbol"}],
+                "columns": [],
+                "measures": [{"field": "amount", "aggregation": "sum", "alias": "s"}],
+            },
+        )
+        sql, _ = build_cells_sql("trades_v1", query, DR_SINGLE, {"symbol", "amount"})
+        assert 'SUM("amount")' in sql
+
+    @pytest.mark.parametrize("aggregation", ["sum", "avg", "stdev", "and", "count_if_true"])
+    def test_untyped_field_skips_type_validation(
+        self, monkeypatch: pytest.MonkeyPatch, aggregation: str
+    ) -> None:
+        """Fields without a declared type keep the pre-#427 behaviour: DuckDB decides."""
+        schema = {"fields": [{"name": "symbol", "type": "string"}, {"name": "amount"}]}
+        monkeypatch.setattr("server.query_builder.datasets.get_schema", lambda _dataset_id: schema)
+        query = CellsQueryBody(
+            axes={
+                "rows": [{"field": "symbol"}],
+                "columns": [],
+                "measures": [{"field": "amount", "aggregation": aggregation, "alias": "m"}],
+            },
+        )
+        sql, _ = build_cells_sql("trades_v1", query, DR_SINGLE, {"symbol", "amount"})
+        assert '"amount"' in sql
+
     def test_first_last_unknown_sort_by_rejected(self) -> None:
         query = CellsQueryBody(
             axes={
