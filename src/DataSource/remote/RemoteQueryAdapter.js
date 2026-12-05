@@ -27,10 +27,10 @@ export class RemoteQueryAdapter {
     'count if true': 'count_if_true',
     'count if false': 'count_if_false',
     list: 'list',
-    'unique values': 'unique_list',
-    first: 'first',
-    last: 'last',
-    histogram: 'histogram'
+    'unique values': 'unique_list'
+    // Not mapped on purpose, so #getRemoteAggregation rejects them on the client:
+    // - first/last: the API requires sort_by, which the UI cannot supply yet.
+    // - histogram: the API always rejects it (no response format for it).
   };
 
   static getDateRange(queryModel) {

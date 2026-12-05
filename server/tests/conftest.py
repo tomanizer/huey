@@ -78,3 +78,21 @@ def auth_client(monkeypatch) -> TestClient:
     monkeypatch.setenv("QUERYSERVICE_API_KEYS", "test-key-123")
     get_settings.cache_clear()
     return TestClient(app)
+
+
+NAN_SYMBOL = "NANSKEW"
+NAN_DATE = "2026-04-01"
+
+
+@pytest.fixture
+def nan_skewness_rows():
+    """Add three identical trades so SKEWNESS(volume) returns NaN for that group in DuckDB."""
+    from server.engine import db_manager
+
+    for _ in range(3):
+        db_manager.execute_sql(
+            'INSERT INTO "trades_v1" ("date", "symbol", "volume") VALUES (?, ?, ?)',
+            (NAN_DATE, NAN_SYMBOL, 500),
+        )
+    yield {"date": NAN_DATE, "symbol": NAN_SYMBOL}
+    db_manager.execute_sql('DELETE FROM "trades_v1" WHERE "symbol" = ?', (NAN_SYMBOL,))

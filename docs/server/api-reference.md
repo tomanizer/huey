@@ -300,6 +300,11 @@ Request body fields:
   - `aggregation`
     - Supported: `sum`, `avg`, `min`, `max`, `count`, `distinct_count`, `median`, `mode`, `stdev`, `variance`, `geomean`, `entropy`, `kurtosis`, `skewness`, `mad`, `and`, `or`, `count_if_true`, `count_if_false`, `list`, `unique_list`, `first`, `last`
     - Explicitly rejected: `histogram` (`AGGREGATION_NOT_SUPPORTED`)
+    - Type checks (`AGGREGATION_NOT_SUPPORTED`) use the field's declared `type` in the dataset config:
+      `sum`, `avg`, `stdev`, `variance`, `geomean`, `kurtosis`, `skewness`, `mad` need a numeric type
+      (DuckDB names and aliases such as `int`, `long`, `number`, `double precision`, `decimal(p,s)`,
+      plus `int64`/`float64`); `and`, `or`, `count_if_true`, `count_if_false` need a boolean type.
+      Fields with no declared `type` are not checked; DuckDB decides at query time.
   - `alias` (string, optional)
   - `sort_by` (string, required only for `first` and `last`)
 - `window.rows` and `window.columns` (optional):
@@ -350,6 +355,9 @@ Success `200` example:
   }
 }
 ```
+
+Measure values that DuckDB returns as NaN or ±Infinity (for example `skewness` over identical
+values) are returned as `null`, since JSON has no representation for them.
 
 Error statuses:
 
@@ -428,6 +436,7 @@ Request body fields:
 - `query.filters` (optional)
 - `query.max_rows` (`1..100000`, default `10000`)
 - `query.format` (`parquet`, `csv`, `csv_with_bom`, `ndjson`, `sqlite`, or `duckdb`; default `parquet`)
+  - `ndjson` writes NaN/±Infinity measure values as `null`, so every line is valid JSON.
 
 Request example:
 
