@@ -107,6 +107,7 @@ If the frontend has been built (`npm ci && npm run build`, which writes `dist/`)
 
 - The served datasets are listed in the **Datasources** tab at startup; no "Remote dataset" dialog is needed.
 - A dataset with a date dimension opens scoped to its latest date. The **Date** control in the toolbar changes the date, sets a range (second field), or queries all dates (clear both).
+- **Compare two dates**: with a single date set, the **vs** field takes a second date. Every measure with a numeric result then shows three columns: its value on the date, its value on the comparison date, and the change. Rows that exist on only one of the dates are kept. The comparison is off for a date range.
 - The date scope is part of the page URL, so a copied link reopens the same dataset, query and date.
 - The UI starts without waiting for DuckDB-WASM, which is loaded from a CDN. If the CDN is unreachable, served datasets still work; only local file loading is unavailable. The icon font is bundled.
 

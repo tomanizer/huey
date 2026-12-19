@@ -315,3 +315,27 @@ def test_query_cells_partial_window_keeps_window_join(client: TestClient, monkey
     assert "row_window" in statements[-1]
     assert "col_window" not in statements[-1]
     assert {cell["row"] for cell in r.json()["cells"]} == {0}
+
+
+def test_query_cells_compare_on_sample_table(client: TestClient) -> None:
+    def total(date_range: dict, comparison: str | None = None):
+        body = {
+            "date_range": date_range,
+            "axes": {
+                "rows": [],
+                "columns": [],
+                "measures": [{"field": "volume", "aggregation": "sum", "alias": "v", "comparison": comparison}],
+            },
+        }
+        r = client.post("/api/v1/datasets/trades_v1/query/cells", json=body)
+        assert r.status_code == 200, r.text
+        return r.json()["cells"][0]["v"]
+
+    current = total({"type": "single", "date": "2026-03-02"})
+    prior = total({"type": "single", "date": "2026-03-01"})
+    compare = {"type": "compare", "date": "2026-03-02", "compare_date": "2026-03-01"}
+
+    assert current != prior
+    assert total(compare) == current
+    assert total(compare, "prior") == prior
+    assert total(compare, "change") == current - prior

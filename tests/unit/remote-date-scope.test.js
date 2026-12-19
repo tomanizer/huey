@@ -40,11 +40,13 @@ function mountControl() {
     <span id="remoteDateScope" hidden>
       <input type="date" id="remoteDateFrom" />
       <input type="date" id="remoteDateTo" />
+      <input type="date" id="remoteDateCompare" />
     </span>`;
   return {
     container: document.getElementById('remoteDateScope'),
     from: document.getElementById('remoteDateFrom'),
     to: document.getElementById('remoteDateTo'),
+    compare: document.getElementById('remoteDateCompare'),
   };
 }
 
@@ -67,11 +69,13 @@ describe('RemoteDateScope', () => {
   });
 
   test('inputsFromDateRange is the inverse for every range type', () => {
-    expect(inputsFromDateRange({ type: 'single', date: '2026-03-05' })).toEqual({ from: '2026-03-05', to: '' });
+    expect(inputsFromDateRange({ type: 'single', date: '2026-03-05' })).toEqual({ from: '2026-03-05', to: '', compare: '' });
     expect(inputsFromDateRange({ type: 'range', start: '2026-03-02', end: '2026-03-05' }))
-      .toEqual({ from: '2026-03-02', to: '2026-03-05' });
-    expect(inputsFromDateRange({ type: 'all' })).toEqual({ from: '', to: '' });
-    expect(inputsFromDateRange(undefined)).toEqual({ from: '', to: '' });
+      .toEqual({ from: '2026-03-02', to: '2026-03-05', compare: '' });
+    expect(inputsFromDateRange({ type: 'all' })).toEqual({ from: '', to: '', compare: '' });
+    expect(inputsFromDateRange(undefined)).toEqual({ from: '', to: '', compare: '' });
+    expect(inputsFromDateRange({ type: 'compare', date: '2026-03-05', compare_date: '2026-03-04' }))
+      .toEqual({ from: '2026-03-05', to: '', compare: '2026-03-04' });
   });
 
   test('a datasource with a known latest date starts scoped to that date', () => {
@@ -169,5 +173,36 @@ describe('RemoteDateScope', () => {
 
     expect(scoped.dateRange).toEqual({ type: 'single', date: '2026-03-05' });
     expect('dateRange' in unscoped).toBe(false);
+  });
+
+  test('a "vs" date turns a single date into a comparison', () => {
+    const compare = { type: 'compare', date: '2026-03-05', compare_date: '2026-03-04' };
+    expect(dateRangeFromInputs('2026-03-05', '', '2026-03-04')).toEqual(compare);
+    // Comparing a date with itself, or a range with anything, is not a comparison.
+    expect(dateRangeFromInputs('2026-03-05', '', '2026-03-05')).toEqual({ type: 'single', date: '2026-03-05' });
+    expect(dateRangeFromInputs('2026-03-02', '2026-03-05', '2026-03-01'))
+      .toEqual({ type: 'range', start: '2026-03-02', end: '2026-03-05' });
+    expect(dateRangeFromInputs('', '', '2026-03-04')).toEqual({ type: 'all' });
+  });
+
+  test('the "vs" input sets and clears the comparison and is off for a range', () => {
+    const control = mountControl();
+    const queryModel = makeQueryModel(makeDatasource({ field: 'cob', min: '2026-03-02', max: '2026-03-05' }));
+    initRemoteDateScope(queryModel);
+
+    setInput(control.compare, '2026-03-04');
+    expect(queryModel.getDateRange()).toEqual({ type: 'compare', date: '2026-03-05', compare_date: '2026-03-04' });
+    expect(control.compare.disabled).toBe(false);
+    expect(RemoteQueryAdapter.getDateRange(queryModel)).toEqual(queryModel.getDateRange());
+
+    setInput(control.to, '2026-03-06');
+    expect(queryModel.getDateRange()).toEqual({ type: 'range', start: '2026-03-05', end: '2026-03-06' });
+    expect(control.compare.disabled).toBe(true);
+    expect(control.compare.value).toBe('');
+
+    setInput(control.to, '');
+    setInput(control.compare, '2026-03-03');
+    setInput(control.compare, '');
+    expect(queryModel.getDateRange()).toEqual({ type: 'single', date: '2026-03-05' });
   });
 });

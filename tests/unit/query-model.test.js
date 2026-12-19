@@ -188,6 +188,23 @@ describe('QueryModel', () => {
     expect(stateChange.propertiesChanged.dateRange).toBeDefined();
   });
 
+  test('a compare date range adds derived measures without changing the stored query', async () => {
+    const datasource = { getId: () => 'ds1', addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    const model = createModel();
+    model.setDatasource(datasource);
+    await model.addItem({
+      columnName: 'qty', columnType: 'DOUBLE', aggregator: 'sum', axis: QueryModel.AXIS_CELLS,
+    });
+    expect(model.getCellsAxisItems()).toHaveLength(1);
+
+    model.setDateRange({ type: 'compare', date: '2026-03-05', compare_date: '2026-03-04' });
+
+    expect(model.getCellsAxisItems().map((item) => item.comparison)).toEqual([undefined, 'prior', 'change']);
+    expect(model.getCellsAxis().getItems()).toHaveLength(1);
+    expect(model.getState().axes[QueryModel.AXIS_CELLS]).toHaveLength(1);
+    expect(model.getState().dateRange.compare_date).toBe('2026-03-04');
+  });
+
   test('switching datasource drops the date range chosen for the previous one', () => {
     const makeDatasource = (id) => ({ getId: () => id, addEventListener: vi.fn(), removeEventListener: vi.fn() });
     const model = createModel();

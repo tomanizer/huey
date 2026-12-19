@@ -11,7 +11,7 @@ from server import datasets
 from server.__main__ import main, summary_lines
 from server.config import Settings, get_settings
 from server.datasets import DatasetSourceConfig, merge_dataset_entries
-from server.models import DateRangeRange, DateRangeSingle
+from server.models import DateRangeCompare, DateRangeRange, DateRangeSingle
 from server.query_budget import reset_query_budget
 from server.relation_builder import build_base_relation
 
@@ -376,3 +376,133 @@ def test_cells_keep_the_group_of_a_null_dimension(serve, tmp_path, client):
 
     assert response.status_code == 200
     assert _totals(response, "desk") == {"rates": 1, None: 12}
+
+
+def _compare_cells(client, dataset_id, date, compare_date, comparisons=(None, "prior", "change")):
+    measures = [
+        {"field": "qty", "aggregation": "sum", "alias": comparison or "current", "comparison": comparison}
+        for comparison in comparisons
+    ]
+    body = {
+        "date_range": {"type": "compare", "date": date, "compare_date": compare_date},
+        "axes": {"rows": [{"field": "desk"}], "columns": [], "measures": measures},
+    }
+    return client.post(f"{API}/{dataset_id}/query/cells", json=body)
+
+
+@pytest.fixture
+def moving_lake(tmp_path):
+    """Two dates: 'fx' moves, 'credit' is new on the later date, 'rates' is dropped."""
+    root = tmp_path / "risk"
+    _write(
+        root / "trades" / "date=2026-03-02" / "part-0.parquet",
+        "SELECT * FROM (VALUES ('rates', 10::BIGINT), ('fx', 11::BIGINT)) t(desk, qty)",
+    )
+    _write(
+        root / "trades" / "date=2026-03-03" / "part-0.parquet",
+        "SELECT * FROM (VALUES ('fx', 15::BIGINT), ('credit', 7::BIGINT)) t(desk, qty)",
+    )
+    _write(
+        root / "trades" / "date=2026-03-04" / "part-0.parquet",
+        "SELECT * FROM (VALUES ('fx', 99::BIGINT)) t(desk, qty)",
+    )
+    return root
+
+
+def test_compare_returns_current_prior_and_change(client, serve, moving_lake):
+    serve(moving_lake)
+
+    response = _compare_cells(client, "trades", "2026-03-03", "2026-03-02")
+
+    assert response.status_code == 200
+    payload = response.json()
+    desks = [row["desk"] for row in payload["rows"]]
+    by_desk = {desks[cell["row"]]: cell for cell in payload["cells"]}
+    # Headers are the union of both dates; a missing side counts as zero in the change.
+    assert desks == ["credit", "fx", "rates"]
+    assert (by_desk["fx"]["current"], by_desk["fx"]["prior"], by_desk["fx"]["change"]) == (15, 11, 4)
+    assert (by_desk["credit"]["current"], by_desk["credit"]["prior"], by_desk["credit"]["change"]) == (7, None, 7)
+    assert (by_desk["rates"]["current"], by_desk["rates"]["prior"], by_desk["rates"]["change"]) == (None, 10, -10)
+
+
+def test_compare_reads_only_the_two_date_directories(serve, moving_lake):
+    serve(moving_lake)
+    compare = DateRangeCompare(type="compare", date="2026-03-04", compare_date="2026-03-02")
+
+    relation = build_base_relation("trades", compare, ["desk", "qty", "date"])
+
+    assert relation.params[:2] == [
+        f"{moving_lake}/trades/date=2026-03-02/**/*.parquet",
+        f"{moving_lake}/trades/date=2026-03-04/**/*.parquet",
+    ]
+    assert relation.params[2:] == ["2026-03-04", "2026-03-02"]
+    assert '"date" IN (?, ?)' in relation.cte_sql
+
+
+def test_compare_tuples_and_members_cover_both_dates(client, serve, moving_lake):
+    serve(moving_lake)
+    date_range = {"type": "compare", "date": "2026-03-03", "compare_date": "2026-03-02"}
+
+    tuples = client.post(
+        f"{API}/trades/query/tuples",
+        json={"date_range": date_range, "fields": [{"field": "desk"}], "paging": {"limit": 10, "offset": 0}},
+    )
+    members = client.post(f"{API}/trades/query/members", json={"date_range": date_range, "field": "desk"})
+
+    assert tuples.status_code == 200 and members.status_code == 200
+    assert tuples.json()["paging"]["returned"] == 3
+    assert len(members.json()["items"]) == 3
+
+
+def test_compare_with_a_missing_date_is_partition_not_found(client, serve, moving_lake):
+    serve(moving_lake)
+
+    response = _compare_cells(client, "trades", "2026-03-03", "2026-03-01")
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "PARTITION_NOT_FOUND"
+
+
+def test_comparison_measure_needs_a_compare_date_range(client, serve, moving_lake):
+    serve(moving_lake)
+    body = {
+        "date_range": {"type": "single", "date": "2026-03-03"},
+        "axes": {
+            "rows": [{"field": "desk"}],
+            "columns": [],
+            "measures": [{"field": "qty", "aggregation": "sum", "alias": "d", "comparison": "change"}],
+        },
+    }
+
+    response = client.post(f"{API}/trades/query/cells", json=body)
+
+    assert response.status_code == 422
+    assert "comparison_requires_compare_date_range" in response.text
+
+
+def test_compare_rejects_equal_dates_and_non_numeric_change(client, serve, moving_lake):
+    serve(moving_lake)
+
+    same = _compare_cells(client, "trades", "2026-03-03", "2026-03-03")
+    body = {
+        "date_range": {"type": "compare", "date": "2026-03-03", "compare_date": "2026-03-02"},
+        "axes": {
+            "rows": [],
+            "columns": [],
+            "measures": [{"field": "desk", "aggregation": "list", "alias": "d", "comparison": "change"}],
+        },
+    }
+    listed = client.post(f"{API}/trades/query/cells", json=body)
+
+    assert same.status_code == 422
+    assert listed.status_code == 422
+    assert "comparison_not_supported" in listed.text
+
+
+def test_compare_on_a_dataset_without_a_date_column_is_rejected(client, serve, tmp_path):
+    _write(tmp_path / "risk" / "flat" / "part-0.parquet", "SELECT 'a' AS desk, 1::BIGINT AS qty")
+    serve(tmp_path / "risk")
+
+    response = _compare_cells(client, "flat", "2026-03-03", "2026-03-02")
+
+    assert response.status_code in (400, 422)

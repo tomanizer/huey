@@ -28,6 +28,10 @@ function normalizeDateRange(dateRange) {
   }
   const d = dateRange.date;
   const date = typeof d === 'string' && d ? d.slice(0, 10) : DEFAULT_SINGLE_DATE;
+  const compareDate = dateRange.compare_date;
+  if (dateRange.type === 'compare' && typeof compareDate === 'string' && compareDate) {
+    return { type: 'compare', date, compare_date: compareDate.slice(0, 10) };
+  }
   return { type: 'single', date };
 }
 

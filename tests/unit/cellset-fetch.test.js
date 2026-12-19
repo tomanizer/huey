@@ -64,6 +64,9 @@ describe('CellSet cell fetching flows', () => {
       getDatasource() {
         return null;
       },
+      getCellsAxisItems() {
+        return this.getCellsAxis().getItems();
+      },
       getCellsAxis() {
         return { getItems: () => [] };
       },
@@ -109,6 +112,9 @@ describe('CellSet cell fetching flows', () => {
             return connection;
           },
         };
+      },
+      getCellsAxisItems() {
+        return this.getCellsAxis().getItems();
       },
       getCellsAxis() {
         return { getItems: () => [measureItem] };
@@ -186,6 +192,9 @@ describe('CellSet cell fetching flows', () => {
     const queryModel = {
       getDatasource() {
         return datasource;
+      },
+      getCellsAxisItems() {
+        return this.getCellsAxis().getItems();
       },
       getCellsAxis() {
         return { getItems: () => [measureItem] };
@@ -292,6 +301,9 @@ describe('CellSet cell fetching flows', () => {
       getDatasource() {
         return datasource;
       },
+      getCellsAxisItems() {
+        return this.getCellsAxis().getItems();
+      },
       getCellsAxis() {
         return { getItems: () => [measureItem] };
       },
@@ -395,6 +407,9 @@ describe('CellSet cell fetching flows', () => {
     const queryModel = {
       getDatasource() {
         return datasource;
+      },
+      getCellsAxisItems() {
+        return this.getCellsAxis().getItems();
       },
       getCellsAxis() {
         return { getItems: () => [measureItem] };
@@ -505,6 +520,9 @@ describe('CellSet cell fetching flows', () => {
     const queryModel = {
       getDatasource() {
         return datasource;
+      },
+      getCellsAxisItems() {
+        return this.getCellsAxis().getItems();
       },
       getCellsAxis() {
         return { getItems: () => [measureItem] };

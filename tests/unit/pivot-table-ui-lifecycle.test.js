@@ -189,6 +189,9 @@ describe('PivotTableUi lifecycle flows', () => {
       getColumnsAxis() {
         return columnsAxis;
       },
+      getCellsAxisItems() {
+        return this.getCellsAxis().getItems();
+      },
       getCellsAxis() {
         return cellsAxis;
       },

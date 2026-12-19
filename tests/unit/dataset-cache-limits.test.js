@@ -239,6 +239,9 @@ describe('DataSet cache limits', () => {
       getColumnsAxis() {
         return { getItems: () => [{ columnName: 'col_field', columnType: 'VARCHAR' }] };
       },
+      getCellsAxisItems() {
+        return this.getCellsAxis().getItems();
+      },
       getCellsAxis() {
         return { getItems: () => [{ columnName: 'amount', columnType: 'DOUBLE', aggregator: 'sum' }] };
       },
@@ -335,6 +338,9 @@ describe('DataSet cache limits', () => {
       },
       getColumnsAxis() {
         return { getItems: () => [{ columnName: 'col_field', columnType: 'VARCHAR' }] };
+      },
+      getCellsAxisItems() {
+        return this.getCellsAxis().getItems();
       },
       getCellsAxis() {
         return { getItems: () => [{ columnName: 'amount', columnType: 'VARCHAR', aggregator: 'max' }] };
@@ -442,6 +448,9 @@ describe('DataSet cache limits', () => {
       },
       getColumnsAxis() {
         return { getItems: () => [{ columnName: 'col_field', columnType: 'VARCHAR' }] };
+      },
+      getCellsAxisItems() {
+        return this.getCellsAxis().getItems();
       },
       getCellsAxis() {
         return { getItems: () => [{ columnName: 'amount', columnType: 'VARCHAR', aggregator: 'max' }] };
@@ -559,6 +568,9 @@ describe('DataSet cache limits', () => {
       },
       getColumnsAxis() {
         return { getItems: () => [{ columnName: 'col_field', columnType: 'VARCHAR' }] };
+      },
+      getCellsAxisItems() {
+        return this.getCellsAxis().getItems();
       },
       getCellsAxis() {
         return { getItems: () => [{ columnName: 'amount', columnType: 'HUGEINT', aggregator: 'sum' }] };

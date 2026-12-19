@@ -493,7 +493,7 @@ export class PivotTableUi extends EventEmitter {
     const queryModel = this.getQueryModel();
     tupleCounts[QueryModel.AXIS_CELLS] = {
       axis: queryModel.getCellHeadersAxis(),
-      count: queryModel.getCellsAxis().getItems().length
+      count: queryModel.getCellsAxisItems().length
     };
     
     const status = {
@@ -605,8 +605,7 @@ export class PivotTableUi extends EventEmitter {
     const cellHeadersAxis = queryModel.getCellHeadersAxis();
     let factor;
     if (cellHeadersAxis === axisId){
-      const cellsAxis = queryModel.getCellsAxis();
-      const cellsAxisItems = cellsAxis.getItems();
+      const cellsAxisItems = queryModel.getCellsAxisItems();
       const numCellsAxisItems = cellsAxisItems.length;
       if (numCellsAxisItems === 0) {
         factor = 1;
@@ -681,8 +680,7 @@ export class PivotTableUi extends EventEmitter {
     let cellsAxisItems, _numCellsAxisItems;
     let doCellHeaders = (cellHeadersAxis === axisId);
     if (doCellHeaders) {
-      const cellsAxis = queryModel.getCellsAxis();
-      cellsAxisItems = cellsAxis.getItems();
+      cellsAxisItems = queryModel.getCellsAxisItems();
       if (cellsAxisItems.length === 0){
         doCellHeaders = false;
       }
@@ -859,8 +857,7 @@ export class PivotTableUi extends EventEmitter {
     let cellsAxisItems;
     const doCellHeaders = (cellHeadersAxis === axisId);
     if (doCellHeaders) {
-      const cellsAxis = queryModel.getCellsAxis();
-      cellsAxisItems = cellsAxis.getItems();
+      cellsAxisItems = queryModel.getCellsAxisItems();
     }
 
     let tupleIndex = 0;
@@ -1137,8 +1134,7 @@ export class PivotTableUi extends EventEmitter {
     const rowsAxisItems = rowsAxis.getItems();
     const columnsAxis = queryModel.getColumnsAxis();
     const columnsAxisItems = columnsAxis.getItems();
-    const cellsAxis = queryModel.getCellsAxis();
-    const cellsAxisItems = cellsAxis.getItems();
+    const cellsAxisItems = queryModel.getCellsAxisItems();
     let _itemId;
 
     const columnTupleIndexInfo = this.#getTupleIndexForPhysicalIndex(QueryModel.AXIS_COLUMNS, physicalColumnsAxisTupleIndex);
@@ -1296,8 +1292,7 @@ export class PivotTableUi extends EventEmitter {
     const columnsAxis = queryModel.getColumnsAxis();
     const columnsAxisItems = columnsAxis.getItems();
 
-    const cellsAxis = queryModel.getCellsAxis();
-    const cellsAxisItems = cellsAxis.getItems();
+    const cellsAxisItems = queryModel.getCellsAxisItems();
 
     let numColumnAxisRows = columnsAxisItems.length;
     if (
@@ -1446,8 +1441,7 @@ export class PivotTableUi extends EventEmitter {
     const cellHeadersPlacement = queryModel.getCellHeadersAxis();
     const renderCellHeaders = (cellHeadersPlacement === QueryModel.AXIS_COLUMNS);
 
-    const cellsAxis = queryModel.getCellsAxis();
-    const cellItems = cellsAxis.getItems();
+    const cellItems = queryModel.getCellsAxisItems();
     if (renderCellHeaders) {
       numCellHeaders = cellItems.length;
       if (numCellHeaders === 0) {
@@ -1656,8 +1650,7 @@ export class PivotTableUi extends EventEmitter {
     const cellHeadersPlacement = queryModel.getCellHeadersAxis();
     const renderCellHeaders = (cellHeadersPlacement === QueryModel.AXIS_ROWS);
 
-    const cellsAxis = queryModel.getCellsAxis();
-    const cellAxisItems = cellsAxis.getItems();
+    const cellAxisItems = queryModel.getCellsAxisItems();
 
     if (renderCellHeaders) {
       numCellHeaders = cellAxisItems.length;
@@ -1992,7 +1985,7 @@ export class PivotTableUi extends EventEmitter {
     if (tupleCount === 0) {
       const queryModel = this.getQueryModel();
       const axisItems = queryModel.getQueryAxis(axisId).getItems();
-      const cellsAxisItems = queryModel.getCellsAxis().getItems();
+      const cellsAxisItems = queryModel.getCellsAxisItems();
       if (axisItems.length === 0 && queryModel.getCellHeadersAxis() === axisId && cellsAxisItems.length) {
         return 1;
       }
@@ -2007,8 +2000,7 @@ export class PivotTableUi extends EventEmitter {
 
     let factor;
     if (cellHeadersAxis === axisId) {
-      const cellsAxis = queryModel.getCellsAxis();
-      const items = cellsAxis.getItems();
+      const items = queryModel.getCellsAxisItems();
       factor = items.length;
     }
 
@@ -2037,8 +2029,7 @@ export class PivotTableUi extends EventEmitter {
     const columnsAxis = queryModel.getQueryAxis(QueryModel.AXIS_COLUMNS);
     const _columnsAxisItems = columnsAxis.getItems();
 
-    const cellsAxis = queryModel.getQueryAxis(QueryModel.AXIS_CELLS);
-    const cellsAxisItems = cellsAxis.getItems();
+    const cellsAxisItems = queryModel.getCellsAxisItems();
 
     const cellHeadersAxis = queryModel.getCellHeadersAxis();
 

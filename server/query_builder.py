@@ -14,6 +14,7 @@ from server.models import (
     AxesSpec,
     CellsQueryBody,
     DateRange,
+    DateRangeCompare,
     DateRangeRange,
     DateRangeSingle,
     ExportQueryBody,
@@ -21,7 +22,7 @@ from server.models import (
     TupleFilter,
     TuplesQueryBody,
 )
-from server.relation_builder import build_base_relation, required_relation_columns
+from server.relation_builder import build_base_relation, prior_rows_sql, required_relation_columns
 from server.utils import quote_identifier as _quote
 
 _NUMERIC_TYPES = {
@@ -140,69 +141,89 @@ def _validate_measure_specs(
     _raise_if_unknown(errors)
 
 
-def _build_aggregation_expression(measure: Any) -> str:
-    field = measure.field
-    aggregation = measure.aggregation
-    alias = measure.alias or f"{aggregation}_{field}"
-    quoted_field = _quote(field)
-    quoted_alias = _quote(alias)
+_SIMPLE_AGGREGATES = {
+    "sum": "SUM({f})",
+    "avg": "AVG({f})",
+    "min": "MIN({f})",
+    "max": "MAX({f})",
+    "count": "COUNT({f})",
+    "distinct_count": "COUNT(DISTINCT {f})",
+    "median": "MEDIAN({f})",
+    "mode": "MODE({f})",
+    "stdev": "STDDEV_SAMP({f})",
+    "variance": "VAR_SAMP({f})",
+    "geomean": "GEOMEAN({f})",
+    "entropy": "ENTROPY({f})",
+    "kurtosis": "KURTOSIS({f})",
+    "skewness": "SKEWNESS({f})",
+    "mad": "MAD({f})",
+    "and": "BOOL_AND({f})",
+    "or": "BOOL_OR({f})",
+    "list": "LIST({f})",
+    "unique_list": "LIST(DISTINCT {f} ORDER BY {f})",
+}
 
-    if aggregation == "sum":
-        return f"SUM({quoted_field}) AS {quoted_alias}"
-    if aggregation == "avg":
-        return f"AVG({quoted_field}) AS {quoted_alias}"
-    if aggregation == "min":
-        return f"MIN({quoted_field}) AS {quoted_alias}"
-    if aggregation == "max":
-        return f"MAX({quoted_field}) AS {quoted_alias}"
-    if aggregation == "count":
-        return f"COUNT({quoted_field}) AS {quoted_alias}"
-    if aggregation == "distinct_count":
-        return f"COUNT(DISTINCT {quoted_field}) AS {quoted_alias}"
-    if aggregation == "median":
-        return f"MEDIAN({quoted_field}) AS {quoted_alias}"
-    if aggregation == "mode":
-        return f"MODE({quoted_field}) AS {quoted_alias}"
-    if aggregation == "stdev":
-        return f"STDDEV_SAMP({quoted_field}) AS {quoted_alias}"
-    if aggregation == "variance":
-        return f"VAR_SAMP({quoted_field}) AS {quoted_alias}"
-    if aggregation == "geomean":
-        return f"GEOMEAN({quoted_field}) AS {quoted_alias}"
-    if aggregation == "entropy":
-        return f"ENTROPY({quoted_field}) AS {quoted_alias}"
-    if aggregation == "kurtosis":
-        return f"KURTOSIS({quoted_field}) AS {quoted_alias}"
-    if aggregation == "skewness":
-        return f"SKEWNESS({quoted_field}) AS {quoted_alias}"
-    if aggregation == "mad":
-        return f"MAD({quoted_field}) AS {quoted_alias}"
-    if aggregation == "and":
-        return f"BOOL_AND({quoted_field}) AS {quoted_alias}"
-    if aggregation == "or":
-        return f"BOOL_OR({quoted_field}) AS {quoted_alias}"
-    if aggregation == "count_if_true":
-        return f"COUNT({quoted_field}) FILTER (WHERE {quoted_field}) AS {quoted_alias}"
-    if aggregation == "count_if_false":
-        return f"COUNT({quoted_field}) FILTER (WHERE NOT {quoted_field}) AS {quoted_alias}"
-    if aggregation == "list":
-        return f"LIST({quoted_field}) AS {quoted_alias}"
-    if aggregation == "unique_list":
-        return f"LIST(DISTINCT {quoted_field} ORDER BY {quoted_field}) AS {quoted_alias}"
-    if aggregation == "first":
-        return f"FIRST({quoted_field} ORDER BY {_quote(measure.sort_by)}) AS {quoted_alias}"
-    if aggregation == "last":
-        return f"LAST({quoted_field} ORDER BY {_quote(measure.sort_by)}) AS {quoted_alias}"
-    raise ValidationAppError(
-        [
-            {
-                "loc": ["body", "axes", "measures", "aggregation"],
-                "msg": f"Unsupported aggregation: {aggregation}",
-                "type": "aggregation_not_supported",
-                "ctx": {"aggregation": aggregation, "field": field},
-            }
-        ]
-    )
+
+def _aggregate_call(measure: Any, condition: str | None = None) -> str:
+    """SQL for one aggregate, over the rows matching ``condition`` when given."""
+    field = _quote(measure.field)
+    aggregation = measure.aggregation
+    conditions = [condition] if condition else []
+    if aggregation in _SIMPLE_AGGREGATES:
+        call = _SIMPLE_AGGREGATES[aggregation].format(f=field)
+    elif aggregation == "count_if_true":
+        call = f"COUNT({field})"
+        conditions.insert(0, field)
+    elif aggregation == "count_if_false":
+        call = f"COUNT({field})"
+        conditions.insert(0, f"NOT {field}")
+    elif aggregation in ("first", "last"):
+        call = f"{aggregation.upper()}({field} ORDER BY {_quote(measure.sort_by)})"
+    else:
+        raise ValidationAppError(
+            [
+                {
+                    "loc": ["body", "axes", "measures", "aggregation"],
+                    "msg": f"Unsupported aggregation: {aggregation}",
+                    "type": "aggregation_not_supported",
+                    "ctx": {"aggregation": aggregation, "field": measure.field},
+                }
+            ]
+        )
+    if conditions:
+        call += f" FILTER (WHERE {' AND '.join(conditions)})"
+    return call
+
+
+def _build_aggregation_expression(measure: Any, prior_rows: str | None = None) -> str:
+    """Aliased aggregate for a measure.
+
+    ``prior_rows`` is the condition for the rows of the comparison date. When
+    given, the base relation holds two dates and each measure picks its side.
+    """
+    alias = _quote(measure.alias or f"{measure.aggregation}_{measure.field}")
+    comparison = getattr(measure, "comparison", None)
+    if prior_rows is None:
+        if comparison:
+            raise ValidationAppError(
+                [
+                    {
+                        "loc": ["body", "axes", "measures", "comparison"],
+                        "msg": 'comparison requires a date_range of type "compare"',
+                        "type": "comparison_requires_compare_date_range",
+                        "ctx": {"field": measure.field, "comparison": comparison},
+                    }
+                ]
+            )
+        return f"{_aggregate_call(measure)} AS {alias}"
+    current = _aggregate_call(measure, f"NOT ({prior_rows})")
+    prior = _aggregate_call(measure, prior_rows)
+    if comparison == "prior":
+        return f"{prior} AS {alias}"
+    if comparison == "change":
+        # A group missing on one side counts as zero there, so new and dropped groups show their full value.
+        return f"COALESCE({current}, 0) - COALESCE({prior}, 0) AS {alias}"
+    return f"{current} AS {alias}"
 
 
 def _unknown_field_error(loc: list[Any], field: str) -> dict[str, Any]:
@@ -296,6 +317,9 @@ def _build_date_clause(date_range: DateRange | None, params: list[Any]) -> str:
     if isinstance(date_range, DateRangeSingle):
         params.append(date_range.date)
         return '"date" = ?'
+    elif isinstance(date_range, DateRangeCompare):
+        params.extend([date_range.date, date_range.compare_date])
+        return '"date" IN (?, ?)'
     elif isinstance(date_range, DateRangeRange):
         params.append(date_range.start)
         params.append(date_range.end)
@@ -470,9 +494,8 @@ def build_cells_sql(
     _validate_measure_specs(dataset_id, list(measures), schema_fields, ["body", "axes", "measures"])
 
     dim_cols = [_quote(f) for f in row_fields + col_fields]
-    agg_exprs = []
-    for m in measures:
-        agg_exprs.append(_build_aggregation_expression(m))
+    prior_rows = prior_rows_sql(dataset_id, date_range)
+    agg_exprs = [_build_aggregation_expression(m, prior_rows) for m in measures]
 
     if not dim_cols and not agg_exprs:
         return f"SELECT 1 FROM {_quote(dataset_id)} WHERE FALSE", []
@@ -703,7 +726,7 @@ def build_export_sql(
     agg_headers: list[str] = []
     for m in measures:
         alias = m.alias or f"{m.aggregation}_{m.field}"
-        agg_exprs.append(_build_aggregation_expression(m))
+        agg_exprs.append(_build_aggregation_expression(m, prior_rows_sql(dataset_id, date_range)))
         agg_headers.append(alias)
 
     required_columns = set(row_fields + col_fields)

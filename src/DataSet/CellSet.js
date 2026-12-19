@@ -679,8 +679,7 @@ export class CellSet extends DataSetComponent {
   // ranges is aa list of tuple index pairs
   async getCells(ranges){
     const queryModel = this.getQueryModel();
-    const cellsAxis = queryModel.getCellsAxis();
-    const cellsAxisItems = cellsAxis.getItems();
+    const cellsAxisItems = queryModel.getCellsAxisItems();
 
     if (cellsAxisItems.length === 0){
       return undefined;

@@ -131,11 +131,14 @@ test.describe('Served datasets (QueryService serving the UI)', () => {
     await page.route('**/api/v1/datasets/trades/query/cells', (route) => {
       const body = route.request().postDataJSON();
       requests.push(body);
-      const alias = body.axes.measures[0].alias;
+      // One value per requested measure: 21, 22, 23 for the first row and 20 for the second.
+      const values = (first) => Object.fromEntries(
+        body.axes.measures.map((measure, index) => [measure.alias, first ? 21 + index : 20])
+      );
       route.fulfill(json({
         rows: [{ desk: 'fx' }, { desk: 'rates' }],
         columns: [{}],
-        cells: [{ row: 0, col: 0, [alias]: 21 }, { row: 1, col: 0, [alias]: 20 }],
+        cells: [{ row: 0, col: 0, ...values(true) }, { row: 1, col: 0, ...values(false) }],
         window: { rows: { offset: 0, limit: 100, total: 2 }, columns: { offset: 0, limit: 1, total: 1 } },
         meta: { execution_ms: 1, cache_status: 'miss', request_id: 'c' },
       }));
@@ -176,5 +179,38 @@ test.describe('Served datasets (QueryService serving the UI)', () => {
     await runQueryAndWaitForPivot(page);
     await expect.poll(() => requests.length, { timeout: 15000 }).toBeGreaterThan(0);
     expect(requests[requests.length - 1].date_range).toEqual({ type: 'range', start: '2026-03-02', end: '2026-03-03' });
+  });
+
+  test('a "vs" date shows each measure with its prior value and change', async ({ page }) => {
+    const requests = [];
+    await mockQueryService(page, requests);
+
+    await waitForAppReady(page);
+    const group = page.locator('details[data-grouptype="remote"]');
+    await expect(group).toBeVisible({ timeout: 15000 });
+    await group.locator('.analyzeActionButton').first().evaluate((el) => el.click());
+    await openAttributesTab(page);
+    await expect(page.locator('#remoteDateFrom')).toHaveValue('2026-03-05');
+    await page.locator('#attributeUi details[data-column_name="desk"] summary label.attributeUiAxisButton[data-axis="rows"]').click();
+    await page.locator('#attributeUi details[data-column_name="qty"] summary label.attributeUiAxisButton[data-axis="cells"]').click();
+    await runQueryAndWaitForPivot(page);
+
+    requests.length = 0;
+    await page.locator('#remoteDateCompare').fill('2026-03-04');
+    await page.locator('#remoteDateCompare').blur();
+    await expect(page.locator('#pivotTableUi')).toHaveAttribute('data-needs-update', 'true', { timeout: 15000 });
+    const pivot = await runQueryAndWaitForPivot(page);
+
+    await expect(pivot).toContainText('2026-03-04: sum of qty', { timeout: 15000 });
+    await expect(pivot).toContainText('Change in sum of qty');
+    await expect(pivot).toContainText('23');
+    const cells = requests.filter((body) => body.axes);
+    const last = cells[cells.length - 1];
+    expect(last.date_range).toEqual({ type: 'compare', date: '2026-03-05', compare_date: '2026-03-04' });
+    expect(last.axes.measures.map((measure) => measure.comparison)).toEqual([undefined, 'prior', 'change']);
+    // The query itself still holds one measure, and the link keeps the comparison.
+    await expect(page.locator('#queryUi section[data-axis="cells"] > ol > li')).toHaveCount(1);
+    const state = await page.evaluate(() => decodeURIComponent(atob(location.hash.slice(1))));
+    expect(state).toContain('"compare_date":"2026-03-04"');
   });
 });

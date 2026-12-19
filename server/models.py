@@ -26,6 +26,13 @@ FilterOperator = Literal[
     "is_null",
     "not_null",
 ]
+# Aggregations with a numeric result, for which a change between two dates is defined.
+CHANGE_AGGREGATIONS = frozenset(
+    {
+        "sum", "count", "avg", "min", "max", "distinct_count", "median", "stdev", "variance",
+        "geomean", "entropy", "kurtosis", "skewness", "mad", "count_if_true", "count_if_false",
+    }
+)
 SortDirection = Literal["ASC", "DESC"]
 ExportFormat = Literal["parquet", "csv", "sqlite", "duckdb", "csv_with_bom", "ndjson"]
 AggregationFunction = Literal[
@@ -90,6 +97,10 @@ def date_range_span_days(date_range: Any) -> int | None:
     if dtype == "single":
         value = getattr(date_range, "date", None) if not isinstance(date_range, dict) else date_range.get("date")
         return 1 if isinstance(value, str) and value else None
+
+    if dtype == "compare":
+        # Two separate days are read, however far apart they are.
+        return 2
 
     if dtype == "range":
         start = getattr(date_range, "start", None) if not isinstance(date_range, dict) else date_range.get("start")
@@ -171,8 +182,28 @@ class DateRangeRange(BaseModel):
         return self
 
 
+class DateRangeCompare(BaseModel):
+    """Two dates read together: ``date`` and the ``compare_date`` it is measured against."""
+
+    type: Literal["compare"]
+    date: str
+    compare_date: str
+
+    @field_validator("date", "compare_date")
+    @classmethod
+    def validate_date_format(cls, v: str) -> str:
+        """Ensure both strings are real calendar dates in YYYY-MM-DD."""
+        return _parse_iso_date(v)
+
+    @model_validator(mode="after")
+    def check_dates_differ(self) -> "DateRangeCompare":
+        if self.date == self.compare_date:
+            raise ValueError("compare_date must differ from date")
+        return self
+
+
 DateRange = Annotated[
-    DateRangeSingle | DateRangeRange,
+    DateRangeSingle | DateRangeRange | DateRangeCompare,
     Field(discriminator="type"),
 ]
 
@@ -303,6 +334,9 @@ class MeasureSpec(BaseModel):
     aggregation: AggregationFunction = "sum"
     alias: str | None = None
     sort_by: str | None = None
+    # With a "compare" date_range: the value on compare_date ("prior"), or the
+    # value on date minus the value on compare_date ("change"). Default: the value on date.
+    comparison: Literal["prior", "change"] | None = None
 
     @field_validator("aggregation", mode="before")
     @classmethod
@@ -330,6 +364,12 @@ class MeasureSpec(BaseModel):
             raise PydanticCustomError(
                 "sort_by_not_supported",
                 "Aggregation {aggregation} does not support sort_by",
+                {"aggregation": self.aggregation},
+            )
+        if self.comparison == "change" and self.aggregation not in CHANGE_AGGREGATIONS:
+            raise PydanticCustomError(
+                "comparison_not_supported",
+                "Aggregation {aggregation} has no numeric result to take a change of",
                 {"aggregation": self.aggregation},
             )
         return self

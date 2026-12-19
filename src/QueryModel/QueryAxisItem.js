@@ -310,6 +310,11 @@ export class QueryAxisItem {
     else {
       sqlExpression = QueryAxisItem.getSqlForColumnExpression(item, alias, sqlOptions);
     }
+    if (item.comparison) {
+      // Derived comparison items (see ComparisonItems.js) share the SQL of
+      // their measure; the comment keeps their cell values apart.
+      sqlExpression += ` /* ${item.comparison} */`;
+    }
     return sqlExpression;
   }
 

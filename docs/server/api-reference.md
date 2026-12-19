@@ -43,6 +43,14 @@ Interactive OpenAPI:
 
 - Single day: `{"type": "single", "date": "YYYY-MM-DD"}`
 - Inclusive range: `{"type": "range", "start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}`
+- Comparison of two dates: `{"type": "compare", "date": "YYYY-MM-DD", "compare_date": "YYYY-MM-DD"}`
+
+A comparison reads both dates and nothing in between:
+
+- Tuples, members and exports cover the rows of both dates, so a group that exists on only one of them is still listed.
+- In a cells query each measure returns its value on `date`, unless its `comparison` says otherwise (see the cells endpoint).
+- The two dates must differ. On a hive-partitioned dataset both must have a partition, or the request fails with `404 PARTITION_NOT_FOUND`.
+- A dataset without a date column rejects a comparison with `422`.
 
 `date_range` behavior by dataset:
 
@@ -302,6 +310,10 @@ Request body fields:
     - Explicitly rejected: `histogram` (`AGGREGATION_NOT_SUPPORTED`)
   - `alias` (string, optional)
   - `sort_by` (string, required only for `first` and `last`)
+  - `comparison` (optional, only with a `compare` date range):
+    - `"prior"`: the value on `compare_date`.
+    - `"change"`: the value on `date` minus the value on `compare_date`. A group missing on one side counts as zero there. Only for aggregations with a numeric result (`sum`, `count`, `avg`, `min`, `max`, `distinct_count`, `median`, `stdev`, `variance`, `geomean`, `entropy`, `kurtosis`, `skewness`, `mad`, `count_if_true`, `count_if_false`); others return `422`.
+    - Request the same field three times with different aliases to get current, prior and change in one scan.
 - `window.rows` and `window.columns` (optional):
   - `offset` (`>=0`)
   - `limit` (`>=1`)

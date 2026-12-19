@@ -15,9 +15,15 @@ from typing import Any, Iterable
 
 from server import datasets
 from server.config import get_settings
-from server.errors import DatasetConfigError, PartitionConfigError, PartitionNotFoundError
+from server.errors import (
+    DatasetConfigError,
+    PartitionConfigError,
+    PartitionNotFoundError,
+    ValidationAppError,
+)
 from server.models import (
     DateRange,
+    DateRangeCompare,
     DateRangeRange,
     DateRangeSingle,
     DateRangeSpanLimitError,
@@ -50,6 +56,8 @@ def _dates_for_range(date_range: DateRange | None) -> list[str]:
         raise_date_range_validation_error(exc)
     if isinstance(date_range, DateRangeSingle):
         return [date_range.date]
+    if isinstance(date_range, DateRangeCompare):
+        return sorted([date_range.date, date_range.compare_date])
     if isinstance(date_range, DateRangeRange):
         start = date.fromisoformat(date_range.start)
         end = date.fromisoformat(date_range.end)
@@ -83,10 +91,35 @@ def _time_filter_sql(
     if isinstance(date_range, DateRangeSingle):
         params.append(date_range.date)
         return f"{expr} = ?"
+    if isinstance(date_range, DateRangeCompare):
+        params.extend([date_range.date, date_range.compare_date])
+        return f"{expr} IN (?, ?)"
     if isinstance(date_range, DateRangeRange):
         params.extend([date_range.start, date_range.end])
         return f"{expr} BETWEEN ? AND ?"
     return ""
+
+
+def prior_rows_sql(dataset_id: str, date_range: DateRange | None) -> str | None:
+    """SQL condition that is true for the rows of ``compare_date``, or None without a comparison."""
+    if not isinstance(date_range, DateRangeCompare):
+        return None
+    source = datasets.get_dataset_source(dataset_id)
+    if source is not None and source.time_filter is None:
+        raise ValidationAppError(
+            [
+                {
+                    "loc": ["body", "date_range"],
+                    "msg": "Dataset has no date column to compare on",
+                    "type": "date_range_not_supported",
+                    "ctx": {"dataset_id": dataset_id},
+                }
+            ]
+        )
+    column = source.time_filter.column if source is not None else "date"
+    # The date was validated as YYYY-MM-DD; isoformat() makes it safe to inline.
+    day = date.fromisoformat(date_range.compare_date).isoformat()
+    return f"CAST({quote_identifier(column)} AS DATE) = DATE '{day}'"
 
 
 def _read_options_sql(dataset_id: str, source: datasets.DatasetSourceConfig) -> str:
@@ -127,22 +160,23 @@ def _expand_date_partition_uris(
 _RECURSIVE_GLOB = "/**/*.parquet"
 
 
-def _single_date_partition_uri(
+def _date_partition_uris(
     uri: str,
     date_range: DateRange,
     source: datasets.DatasetSourceConfig,
-) -> str | None:
-    """Narrow a recursive glob to one date directory, or None if not possible.
+) -> list[str] | None:
+    """Narrow a recursive glob to the requested date directories, or None if not possible.
 
-    Applies when one day is requested and the date filter column is the first
-    hive key, so object stores list one day instead of the whole history.
+    Applies to a single date or a comparison of two dates, when the date
+    filter column is the first hive key, so object stores list those days
+    instead of the whole history.
     Ranges keep the full glob: DuckDB fails a query if any glob in a list
     matches nothing, and ranges routinely span days with no partition.
     """
     time_filter = source.time_filter
     base = uri[: -len(_RECURSIVE_GLOB)]
     if (
-        not isinstance(date_range, DateRangeSingle)
+        not isinstance(date_range, (DateRangeSingle, DateRangeCompare))
         or time_filter is None
         or time_filter.type != "date"
         or not uri.endswith(_RECURSIVE_GLOB)
@@ -151,8 +185,7 @@ def _single_date_partition_uri(
         or source.partitions[0].name != time_filter.column
     ):
         return None
-    day = date.fromisoformat(date_range.date).isoformat()
-    return f"{base}/{time_filter.column}={day}{_RECURSIVE_GLOB}"
+    return [f"{base}/{time_filter.column}={day}{_RECURSIVE_GLOB}" for day in _dates_for_range(date_range)]
 
 
 def _build_parquet_source_relation(
@@ -178,9 +211,7 @@ def _build_parquet_source_relation(
             source.time_filter.column,
         )
     elif date_range is not None and len(uris) == 1:
-        narrowed = _single_date_partition_uri(uris[0], date_range, source)
-        if narrowed:
-            uris = [narrowed]
+        uris = _date_partition_uris(uris[0], date_range, source) or uris
     if source.max_files is not None and len(uris) > source.max_files:
         raise DatasetConfigError(
             dataset_id,
@@ -273,6 +304,9 @@ def _build_legacy_partition_relation(
     if isinstance(date_range, DateRangeSingle):
         where_parts.append('"date" = ?')
         date_clause_params.append(date_range.date)
+    elif isinstance(date_range, DateRangeCompare):
+        where_parts.append('"date" IN (?, ?)')
+        date_clause_params.extend([date_range.date, date_range.compare_date])
     elif isinstance(date_range, DateRangeRange):
         where_parts.append('"date" BETWEEN ? AND ?')
         date_clause_params.extend([date_range.start, date_range.end])

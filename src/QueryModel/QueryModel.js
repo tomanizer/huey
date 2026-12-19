@@ -43,6 +43,7 @@ import { QueryAxisItem } from './QueryAxisItem.js';
 import { QueryAxis } from './QueryAxis.js';
 import { AXIS_FILTERS, AXIS_ROWS, AXIS_COLUMNS, AXIS_CELLS } from './QueryModelConstants.js';
 import { serializeQueryModel } from './QuerySerializer.js';
+import { expandComparisonItems } from './ComparisonItems.js';
 
 // Re-export for backward compatibility — consumers can still import from this file
 export { QueryAxisItem } from './QueryAxisItem.js';
@@ -210,6 +211,19 @@ export class QueryModel extends EventEmitter {
    */
   getCellsAxis(){
     return this.getQueryAxis(QueryModel.AXIS_CELLS);
+  }
+
+  /**
+   * The measures to fetch and show: the items of the cells axis, plus the
+   * derived prior and change items when the date range is a comparison.
+   * @returns {Object[]}
+   */
+  getCellsAxisItems(){
+    return expandComparisonItems(
+      this.getCellsAxis().getItems(),
+      this.#dateRange,
+      QueryAxisItem.getCaptionForQueryAxisItem
+    );
   }
 
   #destroyDatasourceHandler(event){

@@ -235,6 +235,10 @@ def _dates_for_scope(date_range: Any) -> set[str] | None:
     if dtype == "single":
         value = getattr(date_range, "date", None) if not isinstance(date_range, dict) else date_range.get("date")
         return {value} if isinstance(value, str) and value else None
+    if dtype == "compare":
+        if isinstance(date_range, dict):
+            return {date_range.get("date"), date_range.get("compare_date")}
+        return {date_range.date, date_range.compare_date}
     if dtype == "range":
         start = getattr(date_range, "start", None) if not isinstance(date_range, dict) else date_range.get("start")
         end = getattr(date_range, "end", None) if not isinstance(date_range, dict) else date_range.get("end")
