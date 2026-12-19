@@ -124,6 +124,10 @@ async function loadAppModule(options = {}) {
   calls.getCaptionForDatasource = vi.fn(() => 'Sales datasource');
   vi.doMock('../../src/DataSource/DataSourcesUi.js', () => ({
     DataSourcesUi: { getCaptionForDatasource: calls.getCaptionForDatasource },
+    datasourcesUi: {
+      getDatasource: (id) => (options.knownDatasourceIds || []).includes(id) ? {} : undefined,
+      addDatasources: (calls.addDatasources = vi.fn(async () => {})),
+    },
     initDataSourcesUi: calls.initDataSourcesUi,
   }));
 
@@ -146,7 +150,13 @@ async function loadAppModule(options = {}) {
     Routing: {
       getCurrentRoute: calls.getCurrentRoute,
       updateRouteFromQueryModel: calls.updateRouteFromQueryModel,
+      getQueryModelStateFromRoute: vi.fn(() => options.routeState),
     },
+  }));
+
+  calls.discoverRemoteDatasources = vi.fn(async () => options.servedDatasources || []);
+  vi.doMock('../../src/DataSource/remote/RemoteDiscovery.js', () => ({
+    discoverRemoteDatasources: calls.discoverRemoteDatasources,
   }));
 
   calls.setPageState = vi.fn();
@@ -220,6 +230,39 @@ describe('App core initialization and query flows', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(document.getElementById('duckdbVersionLabel').textContent).toBe('DuckDB version unknown');
+  });
+
+  test('initServedDatasets registers datasets offered by the serving QueryService', async () => {
+    const served = [{ getId: () => 'remote:http://host:trades' }, { getId: () => 'remote:http://host:known' }];
+    const { module, calls } = await loadAppModule({
+      servedDatasources: served,
+      knownDatasourceIds: ['remote:http://host:known'],
+    });
+
+    const added = await module.initServedDatasets('http://host', 'http:');
+
+    expect(calls.discoverRemoteDatasources).toHaveBeenCalledWith('http://host');
+    expect(added).toEqual([served[0]]);
+    expect(calls.addDatasources).toHaveBeenCalledWith([served[0]]);
+  });
+
+  test('initServedDatasets does nothing when opened from the file system', async () => {
+    const { module, calls } = await loadAppModule();
+
+    expect(await module.initServedDatasets('null', 'file:')).toEqual([]);
+    expect(calls.discoverRemoteDatasources).not.toHaveBeenCalled();
+  });
+
+  test('a link to a served dataset is restored only after the datasets are listed', async () => {
+    const { module, calls } = await loadAppModule({
+      routeState: { queryModel: { datasourceId: 'remote:http://host:trades' } },
+    });
+
+    module.initApplication();
+
+    expect(calls.setPageState).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls.setPageState).toHaveBeenCalledWith('#/restored');
   });
 
   test('initApplication wires query updates, run actions, busy state, and postMessage readiness', async () => {

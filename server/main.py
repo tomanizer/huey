@@ -9,6 +9,7 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 # Fail fast with a clear message before importing modules that require modern syntax.
 from server.runtime import ensure_supported_python
@@ -19,6 +20,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -145,6 +147,23 @@ async def api_root(request: Request) -> dict[str, object]:
             "docs": "/api/v1/docs",
         },
     }
+
+
+def mount_ui(target: FastAPI, ui_dir: str | None) -> bool:
+    """Serve the Huey frontend at "/" when ui_dir holds an index.html.
+
+    Mounted after the API routes, so /api and /health keep precedence.
+    """
+    if not ui_dir or not (Path(ui_dir) / "index.html").is_file():
+        if ui_dir:
+            logger.warning("UI directory has no index.html; not serving UI", extra={"ui_dir": ui_dir})
+        return False
+    target.mount("/", StaticFiles(directory=ui_dir, html=True), name="ui")
+    logger.info("Serving UI", extra={"ui_dir": ui_dir})
+    return True
+
+
+mount_ui(app, settings.ui_dir)
 
 
 @app.exception_handler(AppError)

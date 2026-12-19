@@ -28,6 +28,10 @@ function normalizeDateRange(dateRange) {
   }
   const d = dateRange.date;
   const date = typeof d === 'string' && d ? d.slice(0, 10) : DEFAULT_SINGLE_DATE;
+  const compareDate = dateRange.compare_date;
+  if (dateRange.type === 'compare' && typeof compareDate === 'string' && compareDate) {
+    return { type: 'compare', date, compare_date: compareDate.slice(0, 10) };
+  }
   return { type: 'single', date };
 }
 
@@ -203,6 +207,8 @@ export class RemoteDatasource extends EventEmitter {
   #datasetId;
   #apiKey;
   #id;
+  #displayName;
+  #timeDimension;
   #connection;
 
   constructor(config) {
@@ -217,6 +223,8 @@ export class RemoteDatasource extends EventEmitter {
     this.#datasetId = config.datasetId;
     this.#apiKey = config.apiKey;
     this.#id = config.id || `remote:${this.#baseUrl}:${this.#datasetId}`;
+    this.#displayName = config.displayName;
+    this.#timeDimension = config.timeDimension;
     this.#connection = new RemoteConnection(this);
   }
 
@@ -238,6 +246,21 @@ export class RemoteDatasource extends EventEmitter {
 
   getApiKey() {
     return this.#apiKey;
+  }
+
+  getDisplayName() {
+    return this.#displayName;
+  }
+
+  /** @returns {{field: string, min?: string, max?: string}|undefined} */
+  getTimeDimension() {
+    return this.#timeDimension;
+  }
+
+  /** Date scope to start with: the latest available date, if known. */
+  getDefaultDateRange() {
+    const max = this.#timeDimension && this.#timeDimension.max;
+    return max ? { type: 'single', date: max } : undefined;
   }
 
   getManagedConnection() {

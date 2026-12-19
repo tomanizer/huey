@@ -9,7 +9,7 @@ import { initAttributeUi } from '../AttributeUi/AttributeUi.js';
 import { initSearch } from '../Search/Search.js';
 import { initUploadUi } from '../UploadUi/UploadUi.js';
 import { ExportUi, initExportDialog } from '../ExportUi/ExportDialog.js';
-import { DataSourcesUi, initDataSourcesUi } from '../DataSource/DataSourcesUi.js';
+import { DataSourcesUi, datasourcesUi, initDataSourcesUi } from '../DataSource/DataSourcesUi.js';
 import { initDatasourceSettingsDialog } from '../DatasourceSettingsDialog/DatasourceSettingsDialog.js';
 import { initFilterUi } from '../FilterUi/FilterUi.js';
 import { initQueryUi } from '../QueryUi/QueryUi.js';
@@ -21,6 +21,8 @@ import { initQuickQueryMenu } from '../QuickQueryMenu/QuickQueryMenu.js';
 import { initDataSourceMenu } from '../DataSourceMenu/DataSourceMenu.js';
 import { postMessageInterface, initPostMessageInterface } from '../PostMessageInterface/PostMessageInterface.js';
 import { getConnection, setReservedWords } from '../DataSource/duckdb/database.js';
+import { discoverRemoteDatasources } from '../DataSource/remote/RemoteDiscovery.js';
+import { initRemoteDateScope } from '../RemoteDateScope/RemoteDateScope.js';
 import { Theme } from '../Theme/Theme.js';
 
 
@@ -139,6 +141,22 @@ export function initExecuteQuery(){
   });
 }
 
+/**
+ * When Huey is served by QueryService (`python -m server serve`), list the
+ * datasets it offers so there is something to explore without any setup.
+ */
+export async function initServedDatasets(origin, protocol){
+  if (protocol !== 'http:' && protocol !== 'https:') {
+    return [];
+  }
+  const datasources = (await discoverRemoteDatasources(origin))
+    .filter((datasource) => !datasourcesUi.getDatasource(datasource.getId()));
+  if (datasources.length) {
+    await datasourcesUi.addDatasources(datasources);
+  }
+  return datasources;
+}
+
 export function initApplication(){
   settings.ready();
   initErrorDialog();
@@ -146,6 +164,7 @@ export function initApplication(){
   initDuckdbVersion();
   initDataSourcesUi();
   initQueryModel();
+  initRemoteDateScope(queryModel);
   initExportDialog();
   initAttributeUi();
   initSearch();
@@ -160,9 +179,22 @@ export function initApplication(){
   initQuickQueryMenu();
   initDataSourceMenu();
 
+  const servedDatasets = initServedDatasets(document.location.origin, document.location.protocol)
+  .catch((error) => {
+    console.warn('Could not list served datasets.', error);
+  });
+
   const currentRoute = Routing.getCurrentRoute();
   if (currentRoute){
-    pageStateManager.setPageState(currentRoute);
+    // A link to a served dataset can only be opened once that dataset is listed.
+    const routeState = Routing.getQueryModelStateFromRoute(currentRoute);
+    const routeDatasourceId = routeState && routeState.queryModel && routeState.queryModel.datasourceId;
+    if (typeof routeDatasourceId === 'string' && routeDatasourceId.startsWith('remote:')) {
+      servedDatasets.then(() => pageStateManager.setPageState(currentRoute));
+    }
+    else {
+      pageStateManager.setPageState(currentRoute);
+    }
   }
 
   bufferEvents(queryModel, 'change', (event, count) => {

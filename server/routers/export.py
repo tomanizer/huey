@@ -117,7 +117,11 @@ async def post_export(
     if datasets.get_schema(dataset_id) is None:
         raise DatasetNotFoundError(dataset_id)
     settings = get_settings()
-    if settings.execution_mode == "sample_table" and not db_manager.table_exists(dataset_id):
+    if (
+        settings.execution_mode == "sample_table"
+        and datasets.get_dataset_source(dataset_id) is None
+        and not db_manager.table_exists(dataset_id)
+    ):
         raise DatasetUnavailableError(dataset_id)
     validate_export_query_fields(dataset_id, body.query, datasets.get_schema_field_names(dataset_id))
 

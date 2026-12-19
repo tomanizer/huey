@@ -222,9 +222,21 @@ export class PageStateManager {
     const referencedColumns = QueryModel.getReferencedColumns(queryModelState);
 
     const datasourceId = queryModelState.datasourceId;
-    const compatibleDatasources = await datasourcesUi.findDataSourcesWithColumns(referencedColumns, true);
+    // A remote dataset is identified by its id and validates fields server-side,
+    // so it needs no local column comparison.
+    const requestedDatasource = datasourcesUi.getDatasource(datasourceId);
+    const isRemote = Boolean(
+      requestedDatasource && requestedDatasource.getType && requestedDatasource.getType() === 'remote'
+    );
+    const compatibleDatasources = isRemote
+      ? undefined
+      : await datasourcesUi.findDataSourcesWithColumns(referencedColumns, true);
 
     let datasource;
+    if (isRemote) {
+      datasource = requestedDatasource;
+    }
+    else
     if (compatibleDatasources && compatibleDatasources[datasourceId]) {
       datasource = datasourcesUi.getDatasource(datasourceId);
     }

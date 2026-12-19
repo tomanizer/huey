@@ -43,6 +43,7 @@ import { QueryAxisItem } from './QueryAxisItem.js';
 import { QueryAxis } from './QueryAxis.js';
 import { AXIS_FILTERS, AXIS_ROWS, AXIS_COLUMNS, AXIS_CELLS } from './QueryModelConstants.js';
 import { serializeQueryModel } from './QuerySerializer.js';
+import { expandComparisonItems } from './ComparisonItems.js';
 
 // Re-export for backward compatibility — consumers can still import from this file
 export { QueryAxisItem } from './QueryAxisItem.js';
@@ -66,6 +67,7 @@ export class QueryModel extends EventEmitter {
   };
 
   #cellheadersaxis = QueryModel.AXIS_COLUMNS;
+  #dateRange = undefined;
   #settings = undefined;
   #datasource = undefined;
   #sampling = undefined;
@@ -120,6 +122,43 @@ export class QueryModel extends EventEmitter {
     this.fireEvent('beforechange', eventData);
     this.#cellheadersaxis = cellheadersaxis;
     this.fireEvent('change', eventData);
+  }
+
+  /**
+   * Date scope for remote (QueryService) datasources.
+   * undefined means "not chosen yet"; {type: 'all'} means no date filter.
+   * @param {{type: 'single', date: string}|{type: 'range', start: string, end: string}|{type: 'all'}|undefined} dateRange
+   * @returns {void}
+   */
+  setDateRange(dateRange) {
+    const oldDateRange = this.#dateRange;
+    if (JSON.stringify(dateRange) === JSON.stringify(oldDateRange)) {
+      return;
+    }
+    const eventData = {
+      propertiesChanged: {
+        dateRange: {
+          previousValue: oldDateRange,
+          newValue: dateRange
+        }
+      }
+    };
+
+    this.fireEvent('beforechange', eventData);
+    this.#dateRange = dateRange;
+    this.fireEvent('change', eventData);
+  }
+
+  // Only datasources with a time dimension (remote ones) are scoped by date;
+  // a date range from a shared link must not stick to a local file.
+  #restoreDateRange(dateRange){
+    const datasource = this.getDatasource();
+    const hasDateScope = Boolean(datasource) && typeof datasource.getTimeDimension === 'function';
+    this.setDateRange(hasDateScope && dateRange ? dateRange : undefined);
+  }
+
+  getDateRange(){
+    return this.#dateRange;
   }
 
   /**
@@ -182,6 +221,19 @@ export class QueryModel extends EventEmitter {
     return this.getQueryAxis(QueryModel.AXIS_CELLS);
   }
 
+  /**
+   * The measures to fetch and show: the items of the cells axis, plus the
+   * derived prior and change items when the date range is a comparison.
+   * @returns {Object[]}
+   */
+  getCellsAxisItems(){
+    return expandComparisonItems(
+      this.getCellsAxis().getItems(),
+      this.#dateRange,
+      QueryAxisItem.getCaptionForQueryAxisItem
+    );
+  }
+
   #destroyDatasourceHandler(event){
     if (event.target !== this.#datasource) {
       return;
@@ -220,6 +272,8 @@ export class QueryModel extends EventEmitter {
     }
 
     this.#datasource = datasource;
+    // A date scope belongs to the datasource it was chosen for.
+    this.#dateRange = undefined;
 
     if (datasource){
       datasource.addEventListener('destroy', this.#boundDestroyDatasourceHandler);
@@ -974,6 +1028,7 @@ export class QueryModel extends EventEmitter {
 
       const cellsHeaders = queryModelState.cellsHeaders || QueryModel.AXIS_COLUMNS;
       this.setCellHeadersAxis(cellsHeaders);
+      this.#restoreDateRange(queryModelState.dateRange);
 
       const axes = queryModelState.axes || {};
       for (const axisId in axes){

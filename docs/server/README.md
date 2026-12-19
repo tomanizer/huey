@@ -67,6 +67,23 @@ Environment variables are loaded from `.env` in the working directory (optional)
 
 For all environment variables and defaults, see [Configuration Reference](./configuration-reference.md).
 
+### Generating dataset config from parquet files
+
+Instead of writing `datasets.yaml` by hand, infer it from the files:
+
+```bash
+PYTHONPATH=. ./.venv-server/bin/python -m server inspect s3://bucket/risk/ > datasets.yaml
+```
+
+Each argument is a parquet file, a glob, or a directory/prefix (local or `s3://`, `https://`, ...). The command reads only file listings and one parquet footer per dataset.
+
+- **Datasets**: the directories between the root and the first hive segment (`key=value`) name the dataset. `risk/trades/date=2026-03-01/x.parquet` is dataset `trades`; `risk/date=.../x.parquet` is one dataset named `risk`.
+- **Field types**: taken from the last file in path order (the latest partition for ISO-dated layouts). Nested and binary columns are skipped and listed in the dataset `description`.
+- **Roles**: floats and decimals are measures. Integers are measures unless the name ends in an identifier or calendar token (`id`, `code`, `key`, `year`, ...). Everything else, including hive keys, is a dimension.
+- **Time filter**: a date/timestamp-typed hive key, otherwise a date/timestamp column with a date-like name (`date`, `cob`, `business_date`, `trade_date`, ...). Non-ISO keys such as `cob=20260301` get no time filter.
+
+Review the output before use: roles and the time filter are heuristics. For `s3://` URIs the command tries the standard AWS credential chain.
+
 ### Local development vs production
 
 - Local dev defaults to in-memory DuckDB when `QUERYSERVICE_DATA_DIR` is unset.
@@ -76,6 +93,49 @@ For all environment variables and defaults, see [Configuration Reference](./conf
   - `QUERYSERVICE_EXPORT_DB_PATH`
 
 ## 4. Running the Server
+
+### Serving parquet files without config
+
+```bash
+PYTHONPATH=. ./.venv-server/bin/python -m server serve /data/risk/
+PYTHONPATH=. ./.venv-server/bin/python -m server serve s3://bucket/risk/ --host 0.0.0.0 --port 8000
+```
+
+`serve` infers datasets from the given files, globs or directories/prefixes (same rules as `inspect` above), prints what it found, and starts the API. No `datasets.yaml` is needed and the bundled example YAML is not loaded.
+
+If the frontend has been built (`npm ci && npm run build`, which writes `dist/`), `serve` also hosts the pivot UI at `/`:
+
+- The served datasets are listed in the **Datasources** tab at startup; no "Remote dataset" dialog is needed.
+- A dataset with a date dimension opens scoped to its latest date. The **Date** control in the toolbar changes the date, sets a range (second field), or queries all dates (clear both).
+- **Compare two dates**: with a single date set, the **vs** field takes a second date. Every measure with a numeric result then shows three columns: its value on the date, its value on the comparison date, and the change. Rows that exist on only one of the dates are kept. The comparison is off for a date range.
+- The date scope is part of the page URL, so a copied link reopens the same dataset, query and date.
+- The UI starts without waiting for DuckDB-WASM, which is loaded from a CDN. If the CDN is unreachable, served datasets still work; only local file loading is unavailable. The icon font is bundled.
+
+Use `--ui-dir DIR` to serve a build from elsewhere, or `--no-ui` for the API only. Outside `serve`, set `QUERYSERVICE_UI_DIR`. The Docker image builds the frontend and serves it by default.
+
+- **Overrides**: `--config datasets.yaml` overlays YAML entries on inferred ones by `dataset_id`. YAML keys win, so an entry with only `dataset_id` and `display_name` renames a dataset and keeps its inferred fields and source. YAML-only datasets are added.
+- **Refresh**: inference is re-run every `QUERYSERVICE_SCHEMA_CACHE_TTL_SECONDS`, so new partitions and columns appear without a restart. If a refresh fails, the previous datasets stay available.
+- **Date ranges**: a single-date request on an inferred dataset whose first hive key is the date column reads only that date directory (inference records this as `date_directories: true` on the source; a YAML source can set it too when every file sits under `<glob base>/<date column>=<date>/`). A date with no partition returns `404 PARTITION_NOT_FOUND`. Range requests scan the dataset glob and rely on DuckDB partition pruning, so gaps in the range are fine.
+- **Datasets without a date column** are queried without `date_range`.
+- **Binding**: the default host is `127.0.0.1`. Authentication is off unless configured, so set `QUERYSERVICE_AUTH_ENABLED` and `QUERYSERVICE_API_KEYS` before binding to `0.0.0.0`.
+- **Remote storage**: the `httpfs` extension is installed only when a source is remote, so serving a local folder works offline.
+
+The same behaviour is available without the command by setting `QUERYSERVICE_SOURCES` (comma-separated or JSON array) and starting the app as below.
+
+### Demo dataset
+
+```bash
+PYTHONPATH=. ./.venv-server/bin/python -m server demo
+```
+
+`demo` writes a synthetic FRTB-shaped sensitivities dataset and serves it the same way as `serve` (same `--host`, `--port`, `--ui-dir`, `--no-ui` options).
+
+- **Shape**: one row is the sensitivity of one trade to one risk factor on one date. Columns are `legal_entity`, `region`, `business_line`, `desk`, `book`, `trade_id`, `risk_class` (GIRR, CSR, EQ, COMM, FX), `risk_measure`, `bucket`, `risk_factor`, `tenor`, `sensitivity`, `risk_weight` and `weighted_sensitivity`, partitioned by `cob` (weekdays only).
+- **Size**: `--rows-per-date` (default 200,000) and `--dates` (default 5). About 14 bytes per row on disk.
+- **Location**: `--out DIR`, default `huey-frtb-demo` in the system temp directory. If the directory already holds the dataset, it is served as it is and nothing is written.
+- **`--generate-only`** writes the data and exits.
+- A row keeps its trade and risk factor from one date to the next and only the sensitivity moves, so day-over-day comparisons give small, plausible differences.
+- Buckets and risk weights are indicative and the values are random. Do not read the totals as capital numbers.
 
 ### Development
 

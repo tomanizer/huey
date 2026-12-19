@@ -4,7 +4,7 @@ import { Internationalization } from '../Internationalization/Internationalizati
 import { Routing } from '../Routing/Routing.js';
 import { datasourcesUi } from '../DataSource/DataSourcesUi.js';
 import { DuckDbDataSource } from '../DataSource/duckdb/DuckDbDataSource.js';
-import { RemoteDatasource } from '../DataSource/remote/RemoteDatasource.js';
+import { describeRemoteDatasource } from '../DataSource/remote/RemoteDiscovery.js';
 import { RemoteDatasourceConfig } from '../DataSource/remote/RemoteDatasourceConfig.js';
 import { showErrorDialog } from '../ErrorDialog/ErrorDialog.js';
 import { PromptUi } from '../PromptUi/PromptUi.js';
@@ -940,8 +940,9 @@ export function initUploadUi(){
       baseUrl = 'http://' + baseUrl;
     }
     try {
-      const config = RemoteDatasourceConfig.createRemoteDatasourceConfig({ baseUrl: baseUrl, datasetId: datasetId });
-      const ds = new RemoteDatasource(config);
+      // Validates the input, then picks up the caption and time dimension if the service reports them.
+      RemoteDatasourceConfig.createRemoteDatasourceConfig({ baseUrl: baseUrl, datasetId: datasetId });
+      const ds = await describeRemoteDatasource(baseUrl, datasetId);
       await datasourcesUi.addDatasources([ds]);
       const promptDialog = byId('promptUi');
       if (promptDialog && typeof promptDialog.close === 'function') {

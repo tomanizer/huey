@@ -105,8 +105,27 @@ export class DatasourceSettingsDialog extends SettingsDialogBase {
     });
   }
 
+  // The helper datasources are made on first use: when Huey is served by
+  // QueryService the dialog is set up before DuckDB-WASM has loaded.
+  #getColumnsTabDatasource(){
+    if (!this.#columnsTabDatasource) {
+      this.#columnsTabDatasource = DuckDbDataSource.createFromSql(
+        getDuckDbModule(),
+        getDatabase(),
+        'DESCRIBE SELECT 1'
+      );
+    }
+    return this.#columnsTabDatasource;
+  }
+
+  #getRejectsDatasource(){
+    if (!this.#rejectsDatasource) {
+      }
+    return this.#rejectsDatasource;
+  }
+
   async #getColumnsTabQueryResult(sql){
-    const connection = this.#columnsTabDatasource.getManagedConnection();
+    const connection = this.#getColumnsTabDatasource().getManagedConnection();
     const result = await connection.query(sql);
     const rowCount = result.numRows || 0;
     const fields = result.schema && result.schema.fields ? result.schema.fields.map((field) => field.name) : [];
@@ -253,12 +272,6 @@ export class DatasourceSettingsDialog extends SettingsDialogBase {
   }
 
   #initColumnsTab(){
-    this.#columnsTabDatasource = DuckDbDataSource.createFromSql(
-      getDuckDbModule(),
-      getDatabase(),
-      'DESCRIBE SELECT 1'
-    );
-    
     const tabId = 'datasourceSettingsDialogColumnsTab';
     this.#columnsTabPanel = TabUi.getTabPanel(
       DatasourceSettingsDialog.#tabListSelector,
@@ -298,7 +311,6 @@ export class DatasourceSettingsDialog extends SettingsDialogBase {
       this.#clearCsvReaderRejectsHandler.bind(this)
     );
 
-    this.#rejectsDatasource = new RejectsDatasource();
     this.#rejectsTabQueryModel = new QueryModel();
 
     const tabId = 'datasourceSettingsDialogCsvReaderRejectsTab';
@@ -324,7 +336,7 @@ export class DatasourceSettingsDialog extends SettingsDialogBase {
       ', ds_schema.*',
       `FROM (${datasource.getSqlForTableSchema()}) as ds_schema`
     ].join('\n');
-    this.#columnsTabDatasource.setSqlQuery(sql);
+    this.#getColumnsTabDatasource().setSqlQuery(sql);
     const result = await this.#getColumnsTabQueryResult(sql);
     this.#renderColumnsTabResult(result.fields, result.rows);
   }
@@ -339,7 +351,7 @@ export class DatasourceSettingsDialog extends SettingsDialogBase {
       return;
     }
 
-    const rejectsDatasource = this.#rejectsDatasource;
+    const rejectsDatasource = this.#getRejectsDatasource();
     rejectsDatasource.setDelegateDatasource(datasource);
 
     // re-initialize the query model.

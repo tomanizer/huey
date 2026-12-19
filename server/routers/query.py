@@ -60,9 +60,6 @@ def _path_dataset_id(request: Request) -> str:
 
 def _time_filter_metadata(dataset_id: str) -> tuple[bool, str | None]:
     """Describe whether date_range is actively applied for dataset execution."""
-    settings = get_settings()
-    if settings.execution_mode != "parquet_partitioned":
-        return True, "date"
     source = datasets.get_dataset_source(dataset_id)
     if source is None:
         return True, "date"
@@ -417,8 +414,16 @@ async def post_query_cells(
             col_window_offset,
             cancel_handle,
         )
+        # The axis fetches above give the totals. A window that holds the whole
+        # axis needs no window join in the cells SQL, which saves a scan per axis.
+        sql_query = query.model_copy(
+            update={
+                "rows": None if row_window_offset == 0 and len(rows_payload) >= row_total else query.rows,
+                "columns": None if col_window_offset == 0 and len(columns_payload) >= col_total else query.columns,
+            }
+        )
         sql, params = build_cells_sql(
-            dataset_id, query, body.date_range, schema_fields, max_cells=effective_max + 1
+            dataset_id, sql_query, body.date_range, schema_fields, max_cells=effective_max + 1
         )
 
         async def _run_query():

@@ -262,3 +262,80 @@ def test_cells_executes_sql_exactly_once(monkeypatch, client: TestClient) -> Non
         "Expected exactly 2 SQL executions for /api/v1/datasets/{dataset_id}/query/cells, "
         f"got {call_count['n']}"
     )
+
+
+def _cells_sql(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record the SQL of every statement the cells endpoint runs."""
+    statements: list[str] = []
+    original = db_manager.execute_sql_async
+
+    async def spy(sql, *args, **kwargs):
+        statements.append(sql)
+        return await original(sql, *args, **kwargs)
+
+    monkeypatch.setattr(db_manager, "execute_sql_async", spy)
+    return statements
+
+
+def _window_body(row_limit: int) -> dict:
+    return {
+        "date_range": {"type": "single", "date": "2026-03-01"},
+        "window": {"rows": {"offset": 0, "limit": row_limit}, "columns": {"offset": 0, "limit": 50}},
+        "axes": {
+            "rows": [{"field": "symbol"}],
+            "columns": [{"field": "date"}],
+            "measures": [{"field": "volume", "aggregation": "SUM", "alias": "sum_volume"}],
+        },
+    }
+
+
+def test_query_cells_window_covering_the_axis_skips_window_joins(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unwindowed = _window_body(1)
+    del unwindowed["window"]
+    expected = client.post("/api/v1/datasets/trades_v1/query/cells", json=unwindowed).json()
+    statements = _cells_sql(monkeypatch)
+
+    r = client.post("/api/v1/datasets/trades_v1/query/cells", json=_window_body(100))
+
+    assert r.status_code == 200
+    assert "row_window" not in statements[-1]
+    assert "col_window" not in statements[-1]
+    assert r.json()["cells"] == expected["cells"]
+    assert len(r.json()["rows"]) > 1
+
+
+def test_query_cells_partial_window_keeps_window_join(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    statements = _cells_sql(monkeypatch)
+
+    r = client.post("/api/v1/datasets/trades_v1/query/cells", json=_window_body(1))
+
+    assert r.status_code == 200
+    assert "row_window" in statements[-1]
+    assert "col_window" not in statements[-1]
+    assert {cell["row"] for cell in r.json()["cells"]} == {0}
+
+
+def test_query_cells_compare_on_sample_table(client: TestClient) -> None:
+    def total(date_range: dict, comparison: str | None = None):
+        body = {
+            "date_range": date_range,
+            "axes": {
+                "rows": [],
+                "columns": [],
+                "measures": [{"field": "volume", "aggregation": "sum", "alias": "v", "comparison": comparison}],
+            },
+        }
+        r = client.post("/api/v1/datasets/trades_v1/query/cells", json=body)
+        assert r.status_code == 200, r.text
+        return r.json()["cells"][0]["v"]
+
+    current = total({"type": "single", "date": "2026-03-02"})
+    prior = total({"type": "single", "date": "2026-03-01"})
+    compare = {"type": "compare", "date": "2026-03-02", "compare_date": "2026-03-01"}
+
+    assert current != prior
+    assert total(compare) == current
+    assert total(compare, "prior") == prior
+    assert total(compare, "change") == current - prior

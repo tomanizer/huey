@@ -7,6 +7,8 @@
  * - baseUrl: string (QueryService base URL, e.g. 'https://api.example.com'; v1 paths are appended automatically)
  * - datasetId: string (logical dataset id, e.g. 'trades_v1')
  * - id: string (optional; stable id for this datasource instance in the UI)
+ * - displayName: string (optional; caption shown instead of the dataset id)
+ * - timeDimension: { field, min?, max? } (optional; the field a date scope filters on)
  */
 export const RemoteDatasourceConfig = (function () {
   const REMOTE_DATASOURCE_TYPE = 'remote';
@@ -29,6 +31,18 @@ export const RemoteDatasourceConfig = (function () {
     };
     if (opts && typeof opts.apiKey === 'string' && opts.apiKey.trim()) {
       config.apiKey = opts.apiKey.trim();
+    }
+    if (opts && typeof opts.displayName === 'string' && opts.displayName.trim()) {
+      config.displayName = opts.displayName.trim();
+    }
+    const timeDimension = opts && opts.timeDimension;
+    if (timeDimension && typeof timeDimension.field === 'string' && timeDimension.field) {
+      config.timeDimension = { field: timeDimension.field };
+      ['min', 'max'].forEach((key) => {
+        if (typeof timeDimension[key] === 'string' && timeDimension[key]) {
+          config.timeDimension[key] = timeDimension[key].slice(0, 10);
+        }
+      });
     }
     if (id !== null && id !== undefined && String(id).trim()) {
       config.id = String(id).trim();

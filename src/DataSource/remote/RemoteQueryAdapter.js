@@ -36,7 +36,12 @@ export class RemoteQueryAdapter {
   static getDateRange(queryModel) {
     if (queryModel && typeof queryModel.getDateRange === 'function') {
       const queryModelDateRange = queryModel.getDateRange();
-      if (queryModelDateRange && typeof queryModelDateRange === 'object' && queryModelDateRange.type) {
+      if (
+        queryModelDateRange
+        && typeof queryModelDateRange === 'object'
+        && queryModelDateRange.type
+        && queryModelDateRange.type !== 'all'
+      ) {
         return queryModelDateRange;
       }
     }
@@ -175,6 +180,9 @@ export class RemoteQueryAdapter {
   static #getMeasureAlias(axisItem, index) {
     const aggregationName = String(axisItem.aggregator || 'sum').toLowerCase();
     let alias = aggregationName + '_' + axisItem.columnName;
+    if (axisItem.comparison) {
+      alias += '_' + axisItem.comparison;
+    }
     if (index !== undefined) {
       alias += '_' + index;
     }
@@ -227,7 +235,8 @@ export class RemoteQueryAdapter {
           return {
             field: field,
             aggregation: RemoteQueryAdapter.#getRemoteAggregation(item),
-            alias: RemoteQueryAdapter.#getMeasureAlias(item, index)
+            alias: RemoteQueryAdapter.#getMeasureAlias(item, index),
+            comparison: item.comparison || undefined
           };
         })
       },

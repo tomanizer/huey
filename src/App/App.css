@@ -192,6 +192,17 @@ body {
         display: none;
       }
 
+      > #remoteDateScope {
+        display: inline-flex;
+        align-items: center;
+        gap: .4em;
+        margin: 0 .5em;
+      }
+
+      > #remoteDateScope[hidden] {
+        display: none;
+      }
+
       > label[for=queryResultRowsInfo]:has( > output#queryResultRowsInfo:empty ),
       > label[for=queryResultColumnsInfo]:has( > output#queryResultColumnsInfo:empty ) 
       {

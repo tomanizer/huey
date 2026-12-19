@@ -43,6 +43,7 @@ export class QuickQueryMenu {
     return {
       datasourceId: datasourceId,
       cellsHeaders: QueryModel.AXIS_COLUMNS,
+      dateRange: queryModel.getDateRange(),
       axes: {}
     }
   }

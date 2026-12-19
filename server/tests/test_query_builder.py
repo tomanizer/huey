@@ -366,6 +366,19 @@ class TestBuildCellsSql:
         assert "LIMIT 1" in sql
         assert "LIMIT 50" in sql
 
+    def test_unbounded_axes_need_no_window_join(self) -> None:
+        query = CellsQueryBody(
+            columns={"start_index": 0, "count": 1},
+            axes={
+                "rows": [{"field": "symbol"}],
+                "columns": [{"field": "date"}],
+                "measures": [{"field": "volume", "aggregation": "SUM", "alias": "sum_vol"}],
+            },
+        )
+        sql, _ = build_cells_sql("trades_v1", query, DR_SINGLE, SCHEMA_FIELDS)
+        assert "row_window" not in sql
+        assert "col_window" in sql
+
 
 class TestBuildPicklistSql:
     def test_basic_distinct_with_counts(self) -> None:

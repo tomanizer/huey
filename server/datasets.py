@@ -18,6 +18,7 @@ from urllib.parse import quote
 import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from server import infer
 from server.config import get_settings
 from server.engine import DuckDBManager, db_manager
 from server.errors import DatasetConfigError
@@ -77,6 +78,9 @@ class DatasetSourceConfig(BaseModel):
     partitions: list[DatasetPartitionKey] = Field(default_factory=list)
     time_filter: DatasetTimeFilter | None = None
     max_files: int | None = Field(default=None, ge=1)
+    # True when every file sits under "<uri base>/<time_filter column>=<date>/".
+    # A single-date request then reads that directory instead of the whole glob.
+    date_directories: bool = False
 
     @field_validator("uris")
     @classmethod
@@ -103,11 +107,68 @@ def _default_config_path() -> Path:
     return Path(__file__).resolve().parent / "datasets_config" / "datasets.yaml"
 
 
+_inferred_lock = threading.Lock()
+_inferred_state: dict[str, Any] = {"sources": None, "loaded_at": 0.0, "entries": []}
+
+
+def _inferred_entries(sources: list[str], ttl_seconds: float | None) -> list[dict[str, Any]]:
+    """Return dataset entries inferred from parquet sources, refreshed on a TTL.
+
+    A failed refresh keeps serving the previous entries, so a storage blip
+    does not make every dataset disappear.
+    """
+    key = tuple(sources)
+    with _inferred_lock:
+        fresh = _inferred_state["sources"] == key and (
+            not ttl_seconds or time.monotonic() - _inferred_state["loaded_at"] < ttl_seconds
+        )
+        if fresh:
+            return _inferred_state["entries"]
+        stale = _inferred_state["entries"] if _inferred_state["sources"] == key else []
+    try:
+        entries = infer.infer_datasets(sources)
+    except Exception:
+        logger.exception("Dataset inference failed", extra={"sources": sources})
+        if not stale:
+            # Nothing to fall back on: do not record this as a load, so the next call tries again.
+            return []
+        entries = stale
+    with _inferred_lock:
+        _inferred_state.update(sources=key, loaded_at=time.monotonic(), entries=entries)
+    return entries
+
+
+def merge_dataset_entries(
+    inferred: list[dict[str, Any]], configured: list[Any]
+) -> list[dict[str, Any]]:
+    """Overlay YAML entries on inferred ones by dataset_id; YAML keys win."""
+    merged = {entry["dataset_id"]: dict(entry) for entry in inferred}
+    for entry in configured:
+        if isinstance(entry, dict) and entry.get("dataset_id"):
+            dataset_id = entry["dataset_id"]
+            merged[dataset_id] = {**merged.get(dataset_id, {}), **entry}
+    return list(merged.values())
+
+
 def load_datasets_config() -> dict[str, Any]:
     """
-    Load the datasets config from YAML.
-    Returns a dict with key 'datasets': list of { dataset_id, fields }.
+    Load the datasets config: entries inferred from QUERYSERVICE_SOURCES, with
+    YAML entries overlaid. Returns a dict with key 'datasets'.
+
+    With sources set and no explicit YAML path, the bundled example YAML is
+    not loaded.
     """
+    settings = get_settings()
+    sources = getattr(settings, "source_list", [])
+    if not sources:
+        return _load_yaml_config()
+    configured = _load_yaml_config()["datasets"] if settings.datasets_config_path else []
+    inferred = _inferred_entries(sources, getattr(settings, "schema_cache_ttl_seconds", None))
+    return {"datasets": merge_dataset_entries(inferred, configured)}
+
+
+def _load_yaml_config() -> dict[str, Any]:
+    """Load the datasets config from YAML ('datasets': list of entries)."""
     settings = get_settings()
     path = settings.datasets_config_path
     if path is None or path == "":
@@ -180,6 +241,10 @@ def _dates_for_scope(date_range: Any) -> set[str] | None:
     if dtype == "single":
         value = getattr(date_range, "date", None) if not isinstance(date_range, dict) else date_range.get("date")
         return {value} if isinstance(value, str) and value else None
+    if dtype == "compare":
+        if isinstance(date_range, dict):
+            return {date_range.get("date"), date_range.get("compare_date")}
+        return {date_range.date, date_range.compare_date}
     if dtype == "range":
         start = getattr(date_range, "start", None) if not isinstance(date_range, dict) else date_range.get("start")
         end = getattr(date_range, "end", None) if not isinstance(date_range, dict) else date_range.get("end")
@@ -779,6 +844,8 @@ def get_data_version_token(dataset_id: str, date_range: Any) -> str | None:
 def reset_cache() -> None:
     """Reset caches (used in tests or after config reload)."""
     _schema_cache.reset()
+    with _inferred_lock:
+        _inferred_state.update(sources=None, loaded_at=0.0, entries=[])
 
 
 def get_cache_stats() -> dict[str, int]:
