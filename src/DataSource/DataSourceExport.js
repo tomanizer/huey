@@ -150,6 +150,9 @@ export function getCaptionForDatasource(datasource) {
     case DuckDbDataSource.types.VIEW:
       return datasource.getObjectName();
     case 'remote':
+      if (typeof datasource.getDisplayName === 'function' && datasource.getDisplayName()) {
+        return datasource.getDisplayName();
+      }
       return `${datasource.getBaseUrl()} — ${datasource.getDatasetId()}`;
     default:
       return datasource.getId();

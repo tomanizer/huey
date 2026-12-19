@@ -1,4 +1,5 @@
-import { getDuckDbLogLevel, initApplication } from './App/App.js';
+import { getDuckDbLogLevel, initApplication, initDuckdbVersion } from './App/App.js';
+import { isServedByQueryService } from './DataSource/remote/RemoteDiscovery.js';
 import { showErrorDialog } from './ErrorDialog/ErrorDialog.js';
 import { setDatabase } from './DataSource/duckdb/database.js';
 import { duckDbLibraryUrl, tablerIconsFontUrl } from './version.js';
@@ -33,8 +34,19 @@ try {
   console.warn('Unable to register tabler-icons font-face rule.', error);
 }
 
-try {
-  const duckdb = await import(/* @vite-ignore */ duckDbLibraryUrl);
+const ENGINE_IMPORT_TIMEOUT_MS = 15000;
+
+function importWithTimeout(url, timeoutMs) {
+  let timer;
+  const timeout = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`Timed out loading ${url}`)), timeoutMs);
+  });
+  return Promise.race([import(/* @vite-ignore */ url), timeout]).finally(() => clearTimeout(timer));
+}
+
+async function initLocalEngine() {
+  // A blocked CDN often stalls instead of failing, so give up after a while.
+  const duckdb = await importWithTimeout(duckDbLibraryUrl, ENGINE_IMPORT_TIMEOUT_MS);
   const JSDELIVR_BUNDLES = duckdb.getJsDelivrBundles();
   const bundle = await duckdb.selectBundle(JSDELIVR_BUNDLES);
 
@@ -55,6 +67,24 @@ try {
   const connection = await db.connect();
 
   setDatabase(duckdb, db, connection);
+}
+
+// DuckDB-WASM is loaded from a CDN. Without it (offline or a restricted
+// network) local files cannot be read, but datasets served by QueryService
+// still work.
+function localEngineUnavailable(error) {
+  console.warn('DuckDB-WASM could not be loaded; local files are unavailable.', error);
+  document.body.setAttribute('data-local-engine', 'unavailable');
+}
+
+try {
+  if (await isServedByQueryService(document.location.origin, document.location.protocol)) {
+    // Served datasets need no in-browser engine: start now, load it behind.
+    initLocalEngine().then(initDuckdbVersion, localEngineUnavailable);
+  }
+  else {
+    await initLocalEngine().catch(localEngineUnavailable);
+  }
 
   await initApplication();
 } catch (error) {

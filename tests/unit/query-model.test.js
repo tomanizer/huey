@@ -169,6 +169,36 @@ describe('QueryModel', () => {
     expect(datasource2.addEventListener.mock.calls[0][1]).toBe(addedListener);
   });
 
+  test('setDateRange fires change once per new value and appears in state changes', async () => {
+    const datasource = { getId: () => 'ds1', addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    const model = createModel();
+    model.setDatasource(datasource);
+    await model.addItem({ columnName: 'desk', columnType: 'VARCHAR', axis: QueryModel.AXIS_ROWS });
+    const before = model.getState();
+    const changes = [];
+    model.addEventListener('change', (event) => changes.push(event.eventData));
+
+    model.setDateRange({ type: 'single', date: '2026-03-05' });
+    model.setDateRange({ type: 'single', date: '2026-03-05' });
+
+    expect(changes).toHaveLength(1);
+    expect(changes[0].propertiesChanged.dateRange.newValue).toEqual({ type: 'single', date: '2026-03-05' });
+    expect(model.getState().dateRange).toEqual({ type: 'single', date: '2026-03-05' });
+    const stateChange = QueryModel.compareStates(before, model.getState());
+    expect(stateChange.propertiesChanged.dateRange).toBeDefined();
+  });
+
+  test('switching datasource drops the date range chosen for the previous one', () => {
+    const makeDatasource = (id) => ({ getId: () => id, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const model = createModel();
+    model.setDatasource(makeDatasource('ds1'));
+    model.setDateRange({ type: 'single', date: '2026-03-05' });
+
+    model.setDatasource(makeDatasource('ds2'));
+
+    expect(model.getDateRange()).toBeUndefined();
+  });
+
   test('compareStates detects added items', () => {
     const oldState = { axes: { rows: [] } };
     const newState = {

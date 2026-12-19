@@ -99,3 +99,82 @@ test.describe('Remote mode UI', () => {
     await expect(pivot).toContainText(/AAPL|GOOG|MSFT/, { timeout: 15000 });
   });
 });
+
+test.describe('Served datasets (QueryService serving the UI)', () => {
+  const dataset = {
+    id: 'trades',
+    display_name: 'Desk Trades',
+    field_count: 3,
+    time_dimension: { field: 'date', min: '2026-03-02', max: '2026-03-05', max_range_days: 366 },
+  };
+  const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+
+  async function mockQueryService(page, requests) {
+    await page.route('**/api/v1/datasets?*', (route) => route.fulfill(json({ items: [dataset], cursor: null, total_count: 1 })));
+    await page.route('**/api/v1/datasets/trades/schema', (route) => route.fulfill(json({
+      dataset_id: 'trades',
+      fields: [
+        { name: 'date', type: 'date', role: 'dimension' },
+        { name: 'desk', type: 'string', role: 'dimension' },
+        { name: 'qty', type: 'int64', role: 'measure' },
+      ],
+    })));
+    await page.route('**/api/v1/datasets/trades/query/tuples', (route) => {
+      requests.push(route.request().postDataJSON());
+      route.fulfill(json({
+        total_count: 2,
+        items: [{ desk: 'fx', grouping_id: null }, { desk: 'rates', grouping_id: null }],
+        paging: { limit: 100, offset: 0, returned: 2 },
+        meta: { execution_ms: 1, cache_status: 'miss', request_id: 't' },
+      }));
+    });
+    await page.route('**/api/v1/datasets/trades/query/cells', (route) => {
+      const body = route.request().postDataJSON();
+      requests.push(body);
+      const alias = body.axes.measures[0].alias;
+      route.fulfill(json({
+        rows: [{ desk: 'fx' }, { desk: 'rates' }],
+        columns: [{}],
+        cells: [{ row: 0, col: 0, [alias]: 21 }, { row: 1, col: 0, [alias]: 20 }],
+        window: { rows: { offset: 0, limit: 100, total: 2 }, columns: { offset: 0, limit: 1, total: 1 } },
+        meta: { execution_ms: 1, cache_status: 'miss', request_id: 'c' },
+      }));
+    });
+  }
+
+  test('datasets are listed at startup and queries are scoped to the latest date', async ({ page }) => {
+    const requests = [];
+    await mockQueryService(page, requests);
+
+    await waitForAppReady(page);
+    const group = page.locator('details[data-grouptype="remote"]');
+    await expect(group).toBeVisible({ timeout: 15000 });
+    await expect(group).toContainText('Desk Trades');
+    await expect(page.locator('#remoteDateScope')).toBeHidden();
+
+    await group.locator('.analyzeActionButton').first().evaluate((el) => el.click());
+    await openAttributesTab(page);
+    await expect(page.locator('#remoteDateScope')).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('#remoteDateFrom')).toHaveValue('2026-03-05');
+
+    await page.locator('#attributeUi details[data-column_name="desk"] summary label.attributeUiAxisButton[data-axis="rows"]').click();
+    await page.locator('#attributeUi details[data-column_name="qty"] summary label.attributeUiAxisButton[data-axis="cells"]').click();
+    const pivot = await runQueryAndWaitForPivot(page);
+    await expect(pivot).toContainText(/fx|rates/, { timeout: 15000 });
+    expect(requests.length).toBeGreaterThan(0);
+    for (const body of requests) {
+      expect(body.date_range).toEqual({ type: 'single', date: '2026-03-05' });
+    }
+
+    // Widening the scope re-queries with a range.
+    requests.length = 0;
+    await page.locator('#remoteDateFrom').fill('2026-03-02');
+    await page.locator('#remoteDateTo').fill('2026-03-03');
+    await page.locator('#remoteDateTo').blur();
+    // Query changes are buffered before the pivot marks itself stale.
+    await expect(page.locator('#pivotTableUi')).toHaveAttribute('data-needs-update', 'true', { timeout: 15000 });
+    await runQueryAndWaitForPivot(page);
+    await expect.poll(() => requests.length, { timeout: 15000 }).toBeGreaterThan(0);
+    expect(requests[requests.length - 1].date_range).toEqual({ type: 'range', start: '2026-03-02', end: '2026-03-03' });
+  });
+});

@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     # (comma-separated or JSON array). Set by `python -m server serve`.
     sources: str | None = None
 
+    # Optional: directory holding the Huey frontend (index.html) to serve at "/".
+    ui_dir: str | None = None
+
     # Sample data seeding (disable in production)
     seed_sample_data: bool = False
 

@@ -36,7 +36,12 @@ export class RemoteQueryAdapter {
   static getDateRange(queryModel) {
     if (queryModel && typeof queryModel.getDateRange === 'function') {
       const queryModelDateRange = queryModel.getDateRange();
-      if (queryModelDateRange && typeof queryModelDateRange === 'object' && queryModelDateRange.type) {
+      if (
+        queryModelDateRange
+        && typeof queryModelDateRange === 'object'
+        && queryModelDateRange.type
+        && queryModelDateRange.type !== 'all'
+      ) {
         return queryModelDateRange;
       }
     }

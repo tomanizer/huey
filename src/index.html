@@ -2104,6 +2104,14 @@
           </menu>
         </label>
 
+        <!-- date scope for remote datasources that have a time dimension -->
+        <span id="remoteDateScope" role="group" aria-label="Date scope" hidden>
+          <label for="remoteDateFrom">Date</label>
+          <input type="date" id="remoteDateFrom" aria-label="Date, or start of date range" />
+          <label for="remoteDateTo">to</label>
+          <input type="date" id="remoteDateTo" aria-label="End of date range (optional)" />
+        </span>
+
         <!-- info about the last executed query -->
         <label for="queryResultRowsInfo" title="The total number of tuples on the rows axis.">
           <output id="queryResultRowsInfo"/>

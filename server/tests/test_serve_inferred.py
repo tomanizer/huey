@@ -45,6 +45,8 @@ def serve(monkeypatch):
 
     def _serve(*uris, config_path=None):
         monkeypatch.setenv("QUERYSERVICE_SOURCES", json.dumps([str(u) for u in uris]))
+        # The serve command exports this; registering it here restores it afterwards.
+        monkeypatch.delenv("QUERYSERVICE_UI_DIR", raising=False)
         if config_path:
             monkeypatch.setenv("QUERYSERVICE_DATASETS_CONFIG_PATH", str(config_path))
         get_settings.cache_clear()
@@ -297,3 +299,67 @@ def test_engine_loads_remote_support_only_for_remote_sources(monkeypatch, source
     manager.shutdown()
 
     assert loaded == expected_remote
+
+
+def test_mount_ui_serves_index_without_shadowing_api(tmp_path):
+    from fastapi import FastAPI
+
+    from server.main import mount_ui
+
+    (tmp_path / "index.html").write_text("<html>pivot</html>")
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "app.js").write_text("console.log(1)")
+    target = FastAPI()
+
+    @target.get("/api/v1/datasets")
+    def _datasets():
+        return {"items": []}
+
+    assert mount_ui(target, str(tmp_path)) is True
+    ui = TestClient(target)
+
+    assert "pivot" in ui.get("/").text
+    assert ui.get("/assets/app.js").status_code == 200
+    assert ui.get("/api/v1/datasets").json() == {"items": []}
+    assert ui.get("/missing.js").status_code == 404
+
+
+def test_mount_ui_skips_missing_or_unbuilt_directory(tmp_path):
+    from fastapi import FastAPI
+
+    from server.main import mount_ui
+
+    assert mount_ui(FastAPI(), None) is False
+    assert mount_ui(FastAPI(), str(tmp_path)) is False
+
+
+def test_default_ui_dir_requires_a_built_frontend(tmp_path):
+    from server.__main__ import default_ui_dir
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "index.html").write_text("source tree is not servable")
+    assert default_ui_dir(tmp_path) is None
+
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "index.html").write_text("built")
+    assert default_ui_dir(tmp_path) == str(tmp_path / "dist")
+
+
+@pytest.mark.parametrize(
+    ("flags", "expect_ui"),
+    [(["--ui-dir", "UI"], True), (["--ui-dir", "UI", "--no-ui"], False)],
+)
+def test_serve_command_ui_flags(serve, lake, tmp_path, monkeypatch, capsys, flags, expect_ui):
+    import os
+
+    serve(lake)
+    monkeypatch.setenv("QUERYSERVICE_UI_DIR", "")
+    (tmp_path / "index.html").write_text("built")
+    monkeypatch.setattr("uvicorn.run", lambda app, **kwargs: None)
+    argv = [str(tmp_path) if flag == "UI" else flag for flag in flags]
+
+    assert main(["serve", str(lake), *argv]) == 0
+
+    out = capsys.readouterr().out
+    assert ("Pivot UI: http://127.0.0.1:8000/" in out) is expect_ui
+    assert (os.environ.get("QUERYSERVICE_UI_DIR") == str(tmp_path)) is expect_ui

@@ -203,6 +203,8 @@ export class RemoteDatasource extends EventEmitter {
   #datasetId;
   #apiKey;
   #id;
+  #displayName;
+  #timeDimension;
   #connection;
 
   constructor(config) {
@@ -217,6 +219,8 @@ export class RemoteDatasource extends EventEmitter {
     this.#datasetId = config.datasetId;
     this.#apiKey = config.apiKey;
     this.#id = config.id || `remote:${this.#baseUrl}:${this.#datasetId}`;
+    this.#displayName = config.displayName;
+    this.#timeDimension = config.timeDimension;
     this.#connection = new RemoteConnection(this);
   }
 
@@ -238,6 +242,21 @@ export class RemoteDatasource extends EventEmitter {
 
   getApiKey() {
     return this.#apiKey;
+  }
+
+  getDisplayName() {
+    return this.#displayName;
+  }
+
+  /** @returns {{field: string, min?: string, max?: string}|undefined} */
+  getTimeDimension() {
+    return this.#timeDimension;
+  }
+
+  /** Date scope to start with: the latest available date, if known. */
+  getDefaultDateRange() {
+    const max = this.#timeDimension && this.#timeDimension.max;
+    return max ? { type: 'single', date: max } : undefined;
   }
 
   getManagedConnection() {

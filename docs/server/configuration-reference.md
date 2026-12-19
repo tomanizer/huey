@@ -28,6 +28,7 @@ Example: `QUERYSERVICE_PORT=8000` maps to `port` setting.
 | Variable | Default | Type | Purpose |
 |---|---:|---|---|
 | `QUERYSERVICE_DATASETS_CONFIG_PATH` | bundled `server/datasets_config/datasets.yaml` | string | Override datasets YAML path |
+| `QUERYSERVICE_UI_DIR` | unset (`/app/ui` in the Docker image) | string | Directory holding the built frontend (`index.html`) to serve at `/`. API and health routes keep precedence |
 | `QUERYSERVICE_SOURCES` | unset | CSV or JSON array | Parquet files, globs or directories/prefixes to infer datasets from. When set without `QUERYSERVICE_DATASETS_CONFIG_PATH`, the bundled YAML is not loaded; when both are set, YAML entries override inferred ones by `dataset_id` |
 | `QUERYSERVICE_SEED_SAMPLE_DATA` | `false` | bool | Seed sample data tables at startup |
 | `QUERYSERVICE_SCHEMA_CACHE_TTL_SECONDS` | `300` | float or empty | Dataset schema cache TTL (`0`/empty disables TTL refresh) |

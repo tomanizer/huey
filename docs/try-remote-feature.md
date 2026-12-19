@@ -1,5 +1,16 @@
 # Try the Huey remote (QueryService) feature
 
+## Quickest path: one command
+
+```bash
+npm ci && npm run build
+PYTHONPATH=. ./.venv-server/bin/python -m server serve tests/fixtures/parquet/hive_single
+```
+
+Open the printed **Pivot UI** URL. The dataset is already listed under **Datasources**, scoped to its latest date. See [Serving parquet files without config](server/README.md#serving-parquet-files-without-config).
+
+The steps below run the frontend and backend separately, which is useful when developing the frontend. The frontend must be served by Vite (`npm run dev`, port 8765): the source tree uses build-time imports and cannot be served as plain static files. Allow that origin with `QUERYSERVICE_CORS_ORIGINS='["http://localhost:8765"]'`.
+
 Quick steps to run Huey with a **remote datasource** backed by QueryService.
 
 ## 1. Start QueryService
@@ -18,10 +29,10 @@ Leave this running. The API will be at `http://localhost:8000` (health: `http://
 Huey must be loaded from a **web server** (not `file://`) so it can call the API. From the repo root:
 
 ```bash
-npx serve src -p 8765
+npm run dev
 ```
 
-Open **http://localhost:8765/index.html** in your browser.
+Open **http://localhost:8765/** in your browser.
 
 ## 3. Add a remote datasource
 

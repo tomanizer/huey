@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -37,7 +38,22 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="YAML",
         help="datasets.yaml whose entries override inferred ones by dataset_id",
     )
+    serve.add_argument(
+        "--ui-dir",
+        metavar="DIR",
+        help="Built frontend directory to serve at / (default: ./dist, from `npm run build`)",
+    )
+    serve.add_argument("--no-ui", action="store_true", help="Serve the API only")
     return parser
+
+
+def default_ui_dir(repo_root: Path) -> str | None:
+    """Return the built frontend (``npm run build``) if present.
+
+    The source tree is not an option: it relies on build-time imports.
+    """
+    dist = repo_root / "dist"
+    return str(dist) if (dist / "index.html").is_file() else None
 
 
 def summary_lines(entries: list[dict[str, Any]]) -> list[str]:
@@ -66,6 +82,16 @@ def _serve(args: argparse.Namespace) -> int:
     os.environ["QUERYSERVICE_SOURCES"] = json.dumps(args.uris)
     if args.config:
         os.environ["QUERYSERVICE_DATASETS_CONFIG_PATH"] = args.config
+    ui_dir = (
+        args.ui_dir
+        or os.environ.get("QUERYSERVICE_UI_DIR")
+        or default_ui_dir(Path(__file__).resolve().parent.parent)
+    )
+    if args.no_ui or not ui_dir:
+        os.environ.pop("QUERYSERVICE_UI_DIR", None)
+        ui_dir = None
+    else:
+        os.environ["QUERYSERVICE_UI_DIR"] = ui_dir
 
     from server import datasets
     from server.config import get_settings
@@ -77,7 +103,12 @@ def _serve(args: argparse.Namespace) -> int:
     entries = datasets.load_datasets_config()["datasets"]
     print(f"Serving {len(entries)} dataset(s):")
     print("\n".join(summary_lines(entries)))
-    print(f"API docs: http://{args.host}:{args.port}/api/v1/docs")
+    base_url = f"http://{args.host}:{args.port}"
+    if ui_dir:
+        print(f"Pivot UI: {base_url}/")
+    elif not args.no_ui:
+        print("Pivot UI: not built; run `npm run build` to serve it here")
+    print(f"API docs: {base_url}/api/v1/docs")
 
     import uvicorn
 

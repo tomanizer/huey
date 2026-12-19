@@ -27,6 +27,10 @@ export function serializeQueryModel(queryModel, options) {
     axes: {},
     sampling: queryModel.getSampling(),
   };
+  const dateRange = typeof queryModel.getDateRange === 'function' ? queryModel.getDateRange() : undefined;
+  if (dateRange) {
+    queryModelObject.dateRange = dateRange;
+  }
 
   const axisIds = queryModel.getAxisIds().sort();
   let hasItems = false;

@@ -103,6 +103,15 @@ PYTHONPATH=. ./.venv-server/bin/python -m server serve s3://bucket/risk/ --host 
 
 `serve` infers datasets from the given files, globs or directories/prefixes (same rules as `inspect` above), prints what it found, and starts the API. No `datasets.yaml` is needed and the bundled example YAML is not loaded.
 
+If the frontend has been built (`npm ci && npm run build`, which writes `dist/`), `serve` also hosts the pivot UI at `/`:
+
+- The served datasets are listed in the **Datasources** tab at startup; no "Remote dataset" dialog is needed.
+- A dataset with a date dimension opens scoped to its latest date. The **Date** control in the toolbar changes the date, sets a range (second field), or queries all dates (clear both).
+- The date scope is part of the page URL, so a copied link reopens the same dataset, query and date.
+- The UI starts without waiting for DuckDB-WASM, which is loaded from a CDN. If the CDN is unreachable, served datasets still work; only local file loading is unavailable. The icon font is bundled.
+
+Use `--ui-dir DIR` to serve a build from elsewhere, or `--no-ui` for the API only. Outside `serve`, set `QUERYSERVICE_UI_DIR`. The Docker image builds the frontend and serves it by default.
+
 - **Overrides**: `--config datasets.yaml` overlays YAML entries on inferred ones by `dataset_id`. YAML keys win, so an entry with only `dataset_id` and `display_name` renames a dataset and keeps its inferred fields and source. YAML-only datasets are added.
 - **Refresh**: inference is re-run every `QUERYSERVICE_SCHEMA_CACHE_TTL_SECONDS`, so new partitions and columns appear without a restart. If a refresh fails, the previous datasets stay available.
 - **Date ranges**: a single-date request on a dataset whose first hive key is the date column reads only that date directory. A date with no partition returns `404 PARTITION_NOT_FOUND`. Range requests scan the dataset glob and rely on DuckDB partition pruning, so gaps in the range are fine.

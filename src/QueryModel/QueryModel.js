@@ -66,6 +66,7 @@ export class QueryModel extends EventEmitter {
   };
 
   #cellheadersaxis = QueryModel.AXIS_COLUMNS;
+  #dateRange = undefined;
   #settings = undefined;
   #datasource = undefined;
   #sampling = undefined;
@@ -120,6 +121,35 @@ export class QueryModel extends EventEmitter {
     this.fireEvent('beforechange', eventData);
     this.#cellheadersaxis = cellheadersaxis;
     this.fireEvent('change', eventData);
+  }
+
+  /**
+   * Date scope for remote (QueryService) datasources.
+   * undefined means "not chosen yet"; {type: 'all'} means no date filter.
+   * @param {{type: 'single', date: string}|{type: 'range', start: string, end: string}|{type: 'all'}|undefined} dateRange
+   * @returns {void}
+   */
+  setDateRange(dateRange) {
+    const oldDateRange = this.#dateRange;
+    if (JSON.stringify(dateRange) === JSON.stringify(oldDateRange)) {
+      return;
+    }
+    const eventData = {
+      propertiesChanged: {
+        dateRange: {
+          previousValue: oldDateRange,
+          newValue: dateRange
+        }
+      }
+    };
+
+    this.fireEvent('beforechange', eventData);
+    this.#dateRange = dateRange;
+    this.fireEvent('change', eventData);
+  }
+
+  getDateRange(){
+    return this.#dateRange;
   }
 
   /**
@@ -220,6 +250,8 @@ export class QueryModel extends EventEmitter {
     }
 
     this.#datasource = datasource;
+    // A date scope belongs to the datasource it was chosen for.
+    this.#dateRange = undefined;
 
     if (datasource){
       datasource.addEventListener('destroy', this.#boundDestroyDatasourceHandler);
@@ -974,6 +1006,7 @@ export class QueryModel extends EventEmitter {
 
       const cellsHeaders = queryModelState.cellsHeaders || QueryModel.AXIS_COLUMNS;
       this.setCellHeadersAxis(cellsHeaders);
+      this.setDateRange(queryModelState.dateRange || undefined);
 
       const axes = queryModelState.axes || {};
       for (const axisId in axes){
