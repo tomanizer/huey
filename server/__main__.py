@@ -31,6 +31,26 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Serve parquet files as datasets, with config inferred from the files",
     )
     serve.add_argument("uris", nargs="+", metavar="URI", help=_URI_HELP)
+    _add_serve_options(serve)
+
+    demo = commands.add_parser(
+        "demo",
+        help="Generate a synthetic FRTB sensitivities dataset and serve it",
+    )
+    demo.add_argument(
+        "--out",
+        metavar="DIR",
+        help="Where to write the data (default: a huey-frtb-demo directory in the temp dir). "
+        "Data already there is served as it is.",
+    )
+    demo.add_argument("--rows-per-date", type=int, default=200_000, help="Rows per date (default: 200000)")
+    demo.add_argument("--dates", type=int, default=5, help="Number of business dates (default: 5)")
+    demo.add_argument("--generate-only", action="store_true", help="Write the data and exit")
+    _add_serve_options(demo)
+    return parser
+
+
+def _add_serve_options(serve: argparse.ArgumentParser) -> None:
     serve.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
     serve.add_argument("--port", type=int, default=8000, help="Port (default: 8000)")
     serve.add_argument(
@@ -44,7 +64,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Built frontend directory to serve at / (default: ./dist, from `npm run build`)",
     )
     serve.add_argument("--no-ui", action="store_true", help="Serve the API only")
-    return parser
 
 
 def default_ui_dir(repo_root: Path) -> str | None:
@@ -116,12 +135,31 @@ def _serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _demo(args: argparse.Namespace) -> int:
+    import tempfile
+
+    from server import frtb_demo
+
+    out_dir = Path(args.out or Path(tempfile.gettempdir()) / "huey-frtb-demo")
+    if frtb_demo.has_data(out_dir):
+        print(f"Using existing data in {out_dir}")
+    else:
+        print(f"Writing {args.rows_per_date:,} rows for each of {args.dates} dates to {out_dir}")
+        frtb_demo.generate(out_dir, rows_per_date=args.rows_per_date, dates=args.dates)
+    if args.generate_only:
+        return 0
+    args.uris = [str(out_dir)]
+    return _serve(args)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
         if args.command == "inspect":
             sys.stdout.write(to_yaml(infer_datasets(args.uris)))
             return 0
+        if args.command == "demo":
+            return _demo(args)
         return _serve(args)
     except (ValueError, duckdb.Error) as exc:
         print(f"error: {exc}", file=sys.stderr)

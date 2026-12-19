@@ -121,6 +121,21 @@ Use `--ui-dir DIR` to serve a build from elsewhere, or `--no-ui` for the API onl
 
 The same behaviour is available without the command by setting `QUERYSERVICE_SOURCES` (comma-separated or JSON array) and starting the app as below.
 
+### Demo dataset
+
+```bash
+PYTHONPATH=. ./.venv-server/bin/python -m server demo
+```
+
+`demo` writes a synthetic FRTB-shaped sensitivities dataset and serves it the same way as `serve` (same `--host`, `--port`, `--ui-dir`, `--no-ui` options).
+
+- **Shape**: one row is the sensitivity of one trade to one risk factor on one date. Columns are `legal_entity`, `region`, `business_line`, `desk`, `book`, `trade_id`, `risk_class` (GIRR, CSR, EQ, COMM, FX), `risk_measure`, `bucket`, `risk_factor`, `tenor`, `sensitivity`, `risk_weight` and `weighted_sensitivity`, partitioned by `cob` (weekdays only).
+- **Size**: `--rows-per-date` (default 200,000) and `--dates` (default 5). About 14 bytes per row on disk.
+- **Location**: `--out DIR`, default `huey-frtb-demo` in the system temp directory. If the directory already holds the dataset, it is served as it is and nothing is written.
+- **`--generate-only`** writes the data and exits.
+- A row keeps its trade and risk factor from one date to the next and only the sensitivity moves, so day-over-day comparisons give small, plausible differences.
+- Buckets and risk weights are indicative and the values are random. Do not read the totals as capital numbers.
+
 ### Development
 
 From repo root:
