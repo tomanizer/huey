@@ -12,6 +12,7 @@ is one dataset named after ``root``.
 
 from __future__ import annotations
 
+import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass
@@ -76,6 +77,9 @@ def _split_root(uri: str) -> tuple[str, str, bool]:
 
 
 def _root_name(root: str, fallback: str = "dataset") -> str:
+    if not is_remote(root):
+        # "." and ".." are not usable dataset ids; name the directory they point at.
+        root = os.path.abspath(root or ".").replace("\\", "/")
     name = root.rstrip("/").rpartition("/")[2]
     return name if name and not name.endswith(":") else fallback
 
@@ -218,6 +222,15 @@ def partition_values(files: tuple[str, ...], key: str) -> list[str]:
     return sorted(values)
 
 
+def _dates_are_top_directories(found: Discovered, column: str) -> bool:
+    """True if every file is under ``<uri base>/<column>=<value>/``."""
+    suffix = "/**/*.parquet"
+    if not found.uri.endswith(suffix):
+        return False
+    prefix = f"{found.uri[: -len(suffix)]}/{column}="
+    return bool(found.files) and all(f.startswith(prefix) for f in found.files)
+
+
 def to_entry(found: Discovered, columns: list[tuple[str, str]]) -> dict[str, Any]:
     """Build a datasets.yaml-shaped entry for a discovered dataset."""
     fields, skipped = infer_fields(columns, found.hive_keys)
@@ -243,6 +256,8 @@ def to_entry(found: Discovered, columns: list[tuple[str, str]]) -> dict[str, Any
         ]
     if time_field:
         source["time_filter"] = {"column": time_field["name"], "type": time_field["type"]}
+        if time_field["type"] == "date" and _dates_are_top_directories(found, time_field["name"]):
+            source["date_directories"] = True
 
     entry_time: dict[str, Any] = {}
     if time_field and time_field["name"] in found.hive_keys and time_field["type"] == "date":

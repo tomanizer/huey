@@ -115,7 +115,7 @@ Use `--ui-dir DIR` to serve a build from elsewhere, or `--no-ui` for the API onl
 
 - **Overrides**: `--config datasets.yaml` overlays YAML entries on inferred ones by `dataset_id`. YAML keys win, so an entry with only `dataset_id` and `display_name` renames a dataset and keeps its inferred fields and source. YAML-only datasets are added.
 - **Refresh**: inference is re-run every `QUERYSERVICE_SCHEMA_CACHE_TTL_SECONDS`, so new partitions and columns appear without a restart. If a refresh fails, the previous datasets stay available.
-- **Date ranges**: a single-date request on a dataset whose first hive key is the date column reads only that date directory. A date with no partition returns `404 PARTITION_NOT_FOUND`. Range requests scan the dataset glob and rely on DuckDB partition pruning, so gaps in the range are fine.
+- **Date ranges**: a single-date request on an inferred dataset whose first hive key is the date column reads only that date directory (inference records this as `date_directories: true` on the source; a YAML source can set it too when every file sits under `<glob base>/<date column>=<date>/`). A date with no partition returns `404 PARTITION_NOT_FOUND`. Range requests scan the dataset glob and rely on DuckDB partition pruning, so gaps in the range are fine.
 - **Datasets without a date column** are queried without `date_range`.
 - **Binding**: the default host is `127.0.0.1`. Authentication is off unless configured, so set `QUERYSERVICE_AUTH_ENABLED` and `QUERYSERVICE_API_KEYS` before binding to `0.0.0.0`.
 - **Remote storage**: the `httpfs` extension is installed only when a source is remote, so serving a local folder works offline.

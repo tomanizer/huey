@@ -149,6 +149,14 @@ export class QueryModel extends EventEmitter {
     this.fireEvent('change', eventData);
   }
 
+  // Only datasources with a time dimension (remote ones) are scoped by date;
+  // a date range from a shared link must not stick to a local file.
+  #restoreDateRange(dateRange){
+    const datasource = this.getDatasource();
+    const hasDateScope = Boolean(datasource) && typeof datasource.getTimeDimension === 'function';
+    this.setDateRange(hasDateScope && dateRange ? dateRange : undefined);
+  }
+
   getDateRange(){
     return this.#dateRange;
   }
@@ -1020,7 +1028,7 @@ export class QueryModel extends EventEmitter {
 
       const cellsHeaders = queryModelState.cellsHeaders || QueryModel.AXIS_COLUMNS;
       this.setCellHeadersAxis(cellsHeaders);
-      this.setDateRange(queryModelState.dateRange || undefined);
+      this.#restoreDateRange(queryModelState.dateRange);
 
       const axes = queryModelState.axes || {};
       for (const axisId in axes){

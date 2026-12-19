@@ -205,6 +205,21 @@ describe('QueryModel', () => {
     expect(model.getState().dateRange.compare_date).toBe('2026-03-04');
   });
 
+  test('setState keeps a date range only for a datasource with a time dimension', async () => {
+    const dateRange = { type: 'compare', date: '2026-03-05', compare_date: '2026-03-04' };
+    const local = { getId: () => 'local', addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    const remote = Object.assign({}, local, { getId: () => 'remote', getTimeDimension: () => undefined });
+
+    const model = createModel();
+    getDatasourceMock.mockReturnValue(remote);
+    await model.setState({ datasourceId: 'remote', axes: {}, dateRange: dateRange });
+    expect(model.getDateRange()).toEqual(dateRange);
+
+    getDatasourceMock.mockReturnValue(local);
+    await model.setState({ datasourceId: 'local', axes: {}, dateRange: dateRange });
+    expect(model.getDateRange()).toBeUndefined();
+  });
+
   test('switching datasource drops the date range chosen for the previous one', () => {
     const makeDatasource = (id) => ({ getId: () => id, addEventListener: vi.fn(), removeEventListener: vi.fn() });
     const model = createModel();

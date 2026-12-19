@@ -167,9 +167,10 @@ def _date_partition_uris(
 ) -> list[str] | None:
     """Narrow a recursive glob to the requested date directories, or None if not possible.
 
-    Applies to a single date or a comparison of two dates, when the date
-    filter column is the first hive key, so object stores list those days
-    instead of the whole history.
+    Applies to a single date or a comparison of two dates, when the source
+    says its date directories sit directly under the glob base
+    (``date_directories``, set by inference), so object stores list those
+    days instead of the whole history.
     Ranges keep the full glob: DuckDB fails a query if any glob in a list
     matches nothing, and ranges routinely span days with no partition.
     """
@@ -179,6 +180,7 @@ def _date_partition_uris(
         not isinstance(date_range, (DateRangeSingle, DateRangeCompare))
         or time_filter is None
         or time_filter.type != "date"
+        or not source.date_directories
         or not uri.endswith(_RECURSIVE_GLOB)
         or "*" in base
         or not source.partitions

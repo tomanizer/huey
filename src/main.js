@@ -77,16 +77,25 @@ function localEngineUnavailable(error) {
   document.body.setAttribute('data-local-engine', 'unavailable');
 }
 
+let engineError;
 try {
   if (await isServedByQueryService(document.location.origin, document.location.protocol)) {
     // Served datasets need no in-browser engine: start now, load it behind.
     initLocalEngine().then(initDuckdbVersion, localEngineUnavailable);
   }
   else {
-    await initLocalEngine().catch(localEngineUnavailable);
+    engineError = await initLocalEngine().then(() => undefined, (error) => error);
   }
 
   await initApplication();
+  if (engineError) {
+    // Without QueryService behind the page, local files are all there is: say so.
+    localEngineUnavailable(engineError);
+    showErrorDialog({
+      title: 'Local files are unavailable',
+      description: `DuckDB-WASM could not be loaded: ${engineError?.message || String(engineError)}`
+    });
+  }
 } catch (error) {
   document.body.setAttribute('aria-busy', false);
   console.error(error);

@@ -11,6 +11,7 @@ from server import datasets
 from server.__main__ import main, summary_lines
 from server.config import Settings, get_settings
 from server.datasets import DatasetSourceConfig, merge_dataset_entries
+from server.infer import infer_datasets
 from server.models import DateRangeCompare, DateRangeRange, DateRangeSingle
 from server.query_budget import reset_query_budget
 from server.relation_builder import build_base_relation
@@ -506,3 +507,104 @@ def test_compare_on_a_dataset_without_a_date_column_is_rejected(client, serve, t
     response = _compare_cells(client, "flat", "2026-03-03", "2026-03-02")
 
     assert response.status_code in (400, 422)
+
+
+def test_configured_source_with_nested_date_directories_keeps_the_full_glob(client, serve, tmp_path):
+    """Only inferred sources say their date directories are directly under the glob base."""
+    root = tmp_path / "lake"
+    _write(root / "v1" / "date=2026-03-02" / "p.parquet", "SELECT 'rates' AS desk, 20::BIGINT AS qty")
+    config = tmp_path / "datasets.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "datasets": [
+                    {
+                        "dataset_id": "nested",
+                        "fields": [
+                            {"name": "desk", "type": "string", "is_dimension": True},
+                            {"name": "qty", "type": "int64", "is_measure": True},
+                            {"name": "date", "type": "date", "is_dimension": True},
+                        ],
+                        "source": {
+                            "kind": "parquet_scan",
+                            "uris": f"{root}/**/*.parquet",
+                            "read_options": {"hive_partitioning": True},
+                            "partitions": [{"name": "date", "role": "date", "type": "date"}],
+                            "time_filter": {"column": "date", "type": "date"},
+                        },
+                    }
+                ]
+            }
+        )
+    )
+    _write(tmp_path / "risk" / "other" / "part-0.parquet", "SELECT 'a' AS desk, 1::BIGINT AS qty")
+    serve(tmp_path / "risk", config_path=config)
+
+    response = _cells(client, "nested", ["desk"], "qty", {"type": "single", "date": "2026-03-02"})
+
+    assert response.status_code == 200
+    assert _totals(response, "desk") == {"rates": 20}
+
+
+def test_inferred_source_marks_top_level_date_directories(serve, lake, tmp_path):
+    serve(lake)
+    assert datasets.get_dataset_source("trades").date_directories is True
+
+    _write(tmp_path / "deep" / "v1" / "date=2026-03-02" / "p.parquet", "SELECT 1::BIGINT AS qty")
+    (entry,) = infer_datasets([f"{tmp_path}/deep/**/*.parquet"])
+    assert "date_directories" not in entry["source"]
+
+
+def test_failed_first_inference_is_retried_on_the_next_call(serve, tmp_path):
+    root = tmp_path / "late"
+    root.mkdir()
+    serve(root)
+    assert datasets.load_datasets_config()["datasets"] == []
+
+    _write(root / "trades" / "part-0.parquet", "SELECT 'a' AS desk, 1::BIGINT AS qty")
+
+    assert [e["dataset_id"] for e in datasets.load_datasets_config()["datasets"]] == ["trades"]
+
+
+def test_change_of_a_non_additive_aggregate_needs_both_sides(client, serve, moving_lake):
+    serve(moving_lake)
+    body = {
+        "date_range": {"type": "compare", "date": "2026-03-03", "compare_date": "2026-03-02"},
+        "axes": {
+            "rows": [{"field": "desk"}],
+            "columns": [],
+            "measures": [{"field": "qty", "aggregation": "avg", "alias": "change", "comparison": "change"}],
+        },
+    }
+
+    payload = client.post(f"{API}/trades/query/cells", json=body).json()
+
+    desks = [row["desk"] for row in payload["rows"]]
+    # desks present on one date only have no change, so their cells are absent
+    assert {desks[cell["row"]]: cell["change"] for cell in payload["cells"]} == {"fx": 4}
+
+
+def test_current_directory_source_is_named_after_the_directory(tmp_path, monkeypatch):
+    _write(tmp_path / "book_risk" / "part-0.parquet", "SELECT 1::BIGINT AS qty")
+    monkeypatch.chdir(tmp_path / "book_risk")
+
+    (entry,) = infer_datasets(["."])
+
+    assert entry["dataset_id"] == "book_risk"
+
+
+def test_change_of_a_text_minimum_is_rejected(client, serve, moving_lake):
+    serve(moving_lake)
+    body = {
+        "date_range": {"type": "compare", "date": "2026-03-03", "compare_date": "2026-03-02"},
+        "axes": {
+            "rows": [],
+            "columns": [],
+            "measures": [{"field": "desk", "aggregation": "min", "alias": "change", "comparison": "change"}],
+        },
+    }
+
+    response = client.post(f"{API}/trades/query/cells", json=body)
+
+    assert response.status_code in (400, 422)
+    assert "change of min" in response.text

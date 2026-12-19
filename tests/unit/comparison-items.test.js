@@ -74,3 +74,16 @@ describe('ComparisonItems', () => {
       .toBe(true);
   });
 });
+
+describe('comparable measures need a numeric result', () => {
+  test('min and max of text or dates are not compared', () => {
+    expect(isComparableItem({ columnName: 'desk', aggregator: 'min', columnType: 'VARCHAR' })).toBe(false);
+    expect(isComparableItem({ columnName: 'cob', aggregator: 'max', columnType: 'DATE' })).toBe(false);
+    expect(isComparableItem({ columnName: 'qty', aggregator: 'max', columnType: 'DECIMAL(18,2)' })).toBe(true);
+  });
+
+  test('counts are compared whatever the column holds', () => {
+    expect(isComparableItem({ columnName: 'desk', aggregator: 'distinct count', columnType: 'VARCHAR' })).toBe(true);
+    expect(isComparableItem({ columnName: 'desk', aggregator: 'count', columnType: 'VARCHAR' })).toBe(true);
+  });
+});

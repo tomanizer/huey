@@ -78,6 +78,9 @@ class DatasetSourceConfig(BaseModel):
     partitions: list[DatasetPartitionKey] = Field(default_factory=list)
     time_filter: DatasetTimeFilter | None = None
     max_files: int | None = Field(default=None, ge=1)
+    # True when every file sits under "<uri base>/<time_filter column>=<date>/".
+    # A single-date request then reads that directory instead of the whole glob.
+    date_directories: bool = False
 
     @field_validator("uris")
     @classmethod
@@ -126,6 +129,9 @@ def _inferred_entries(sources: list[str], ttl_seconds: float | None) -> list[dic
         entries = infer.infer_datasets(sources)
     except Exception:
         logger.exception("Dataset inference failed", extra={"sources": sources})
+        if not stale:
+            # Nothing to fall back on: do not record this as a load, so the next call tries again.
+            return []
         entries = stale
     with _inferred_lock:
         _inferred_state.update(sources=key, loaded_at=time.monotonic(), entries=entries)

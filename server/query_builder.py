@@ -127,6 +127,20 @@ def _validate_measure_specs(
                 }
             )
 
+        elif (
+            getattr(measure, "comparison", None) == "change"
+            and aggregation not in _COUNT_AGGREGATIONS
+            and not _is_numeric_type(field_type)
+        ):
+            aggregation_errors.append(
+                {
+                    "loc": [*loc_prefix, index, "comparison"],
+                    "msg": f"A change of {aggregation} is not supported for field type {field_type or 'unknown'}",
+                    "type": "aggregation_not_supported",
+                    "ctx": {"aggregation": aggregation, "field": measure.field, "field_type": field_type},
+                }
+            )
+
         if aggregation in ("first", "last") and measure.sort_by not in schema_fields:
             errors.append(
                 {
@@ -162,6 +176,10 @@ _SIMPLE_AGGREGATES = {
     "list": "LIST({f})",
     "unique_list": "LIST(DISTINCT {f} ORDER BY {f})",
 }
+
+
+_ADDITIVE_AGGREGATIONS = frozenset({"sum", "count", "distinct_count", "count_if_true", "count_if_false"})
+_COUNT_AGGREGATIONS = frozenset({"count", "distinct_count", "count_if_true", "count_if_false"})
 
 
 def _aggregate_call(measure: Any, condition: str | None = None) -> str:
@@ -221,8 +239,11 @@ def _build_aggregation_expression(measure: Any, prior_rows: str | None = None) -
     if comparison == "prior":
         return f"{prior} AS {alias}"
     if comparison == "change":
-        # A group missing on one side counts as zero there, so new and dropped groups show their full value.
-        return f"COALESCE({current}, 0) - COALESCE({prior}, 0) AS {alias}"
+        if measure.aggregation in _ADDITIVE_AGGREGATIONS:
+            # A group missing on one side counts as zero there, so new and dropped groups show their full value.
+            return f"COALESCE({current}, 0) - COALESCE({prior}, 0) AS {alias}"
+        # An average or a minimum of nothing is not zero: no change is reported without both sides.
+        return f"{current} - {prior} AS {alias}"
     return f"{current} AS {alias}"
 
 
