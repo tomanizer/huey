@@ -206,6 +206,18 @@ def infer_time_field(
     return None
 
 
+def partition_values(files: tuple[str, ...], key: str) -> list[str]:
+    """Return the sorted distinct values of a hive key across file paths."""
+    prefix = f"{key}="
+    values = {
+        segment[len(prefix) :]
+        for path in files
+        for segment in path.split("/")[:-1]
+        if segment.startswith(prefix)
+    }
+    return sorted(values)
+
+
 def to_entry(found: Discovered, columns: list[tuple[str, str]]) -> dict[str, Any]:
     """Build a datasets.yaml-shaped entry for a discovered dataset."""
     fields, skipped = infer_fields(columns, found.hive_keys)
@@ -232,6 +244,11 @@ def to_entry(found: Discovered, columns: list[tuple[str, str]]) -> dict[str, Any
     if time_field:
         source["time_filter"] = {"column": time_field["name"], "type": time_field["type"]}
 
+    entry_time: dict[str, Any] = {}
+    if time_field and time_field["name"] in found.hive_keys and time_field["type"] == "date":
+        days = partition_values(found.files, time_field["name"])
+        entry_time = {"time_dimension": {"field": time_field["name"], "min": days[0], "max": days[-1]}}
+
     description = f"Inferred from {len(found.files)} parquet file(s)"
     if skipped:
         description += f"; skipped nested/binary columns: {', '.join(skipped)}"
@@ -241,10 +258,11 @@ def to_entry(found: Discovered, columns: list[tuple[str, str]]) -> dict[str, Any
         "description": description,
         "fields": fields,
         "source": source,
+        **entry_time,
     }
 
 
-def _load_remote_support(conn: duckdb.DuckDBPyConnection, uri: str) -> None:
+def load_remote_support(conn: duckdb.DuckDBPyConnection, uri: str) -> None:
     conn.execute("INSTALL httpfs; LOAD httpfs;")
     if uri.lower().startswith(_S3_SCHEMES):
         # Best effort: pick up the standard AWS credential chain (env, profile,
@@ -270,7 +288,7 @@ def infer_datasets(
         entries: dict[str, dict[str, Any]] = {}
         for uri in uris:
             if is_remote(uri):
-                _load_remote_support(conn, uri)
+                load_remote_support(conn, uri)
             _, pattern, _ = _split_root(uri)
             found = group_files(uri, list_files(conn, pattern))
             if not found:

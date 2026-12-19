@@ -1,0 +1,299 @@
+"""Tests for serving datasets inferred from QUERYSERVICE_SOURCES."""
+
+import json
+
+import duckdb
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from server import datasets
+from server.__main__ import main, summary_lines
+from server.config import Settings, get_settings
+from server.datasets import DatasetSourceConfig, merge_dataset_entries
+from server.models import DateRangeRange, DateRangeSingle
+from server.query_budget import reset_query_budget
+from server.relation_builder import build_base_relation
+
+API = "/api/v1/datasets"
+
+
+def _write(path, sql):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    duckdb.connect().execute(f"COPY ({sql}) TO '{path}' (FORMAT parquet)")
+
+
+@pytest.fixture
+def lake(tmp_path):
+    """trades: hive-partitioned by date; positions: one flat file."""
+    root = tmp_path / "risk"
+    for day, qty in (("2026-03-02", 10), ("2026-03-03", 20), ("2026-03-05", 40)):
+        _write(
+            root / "trades" / f"date={day}" / "part-0.parquet",
+            f"SELECT * FROM (VALUES ('rates', {qty}::BIGINT), ('fx', {qty + 1}::BIGINT)) t(desk, qty)",
+        )
+    _write(
+        root / "positions" / "positions.parquet",
+        "SELECT 'B1' AS book, 3.5::DOUBLE AS delta, DATE '2026-03-02' AS trade_date",
+    )
+    return root
+
+
+@pytest.fixture
+def serve(monkeypatch):
+    """Point the app at parquet sources the way `python -m server serve` does."""
+
+    def _serve(*uris, config_path=None):
+        monkeypatch.setenv("QUERYSERVICE_SOURCES", json.dumps([str(u) for u in uris]))
+        if config_path:
+            monkeypatch.setenv("QUERYSERVICE_DATASETS_CONFIG_PATH", str(config_path))
+        get_settings.cache_clear()
+        datasets.reset_cache()
+
+    yield _serve
+    monkeypatch.undo()
+    get_settings.cache_clear()
+    reset_query_budget()
+    datasets.reset_cache()
+
+
+def _cells(client, dataset_id, rows, measure, date_range=None):
+    body = {
+        "axes": {
+            "rows": [{"field": f} for f in rows],
+            "columns": [],
+            "measures": [{"field": measure, "aggregation": "SUM", "alias": "total"}],
+        }
+    }
+    if date_range:
+        body["date_range"] = date_range
+    return client.post(f"{API}/{dataset_id}/query/cells", json=body)
+
+
+def _totals(response, row_field):
+    payload = response.json()
+    names = [row[row_field] for row in payload["rows"]]
+    return {names[cell["row"]]: cell["total"] for cell in payload["cells"]}
+
+
+def test_sources_setting_accepts_csv_and_json():
+    assert Settings(sources="a.parquet, s3://b/c/").source_list == ["a.parquet", "s3://b/c/"]
+    assert Settings(sources='["a,b.parquet"]').source_list == ["a,b.parquet"]
+    assert Settings().source_list == []
+
+
+def test_discovery_lists_only_inferred_datasets(client: TestClient, serve, lake):
+    serve(lake)
+
+    items = client.get(API).json()["items"]
+    detail = client.get(f"{API}/trades").json()
+
+    assert [item["id"] for item in items] == ["positions", "trades"]
+    assert detail["source_kind"] == "parquet_scan"
+    assert detail["time_dimension"]["field"] == "date"
+    assert detail["time_dimension"]["min"] == "2026-03-02"
+    assert detail["time_dimension"]["max"] == "2026-03-05"
+
+
+def test_cells_for_single_date_range_and_no_date(client: TestClient, serve, lake):
+    serve(lake)
+
+    single = _cells(client, "trades", ["desk"], "qty", {"type": "single", "date": "2026-03-03"})
+    # The range spans 2026-03-04, which has no partition.
+    ranged = _cells(
+        client, "trades", ["desk"], "qty",
+        {"type": "range", "start": "2026-03-02", "end": "2026-03-05"},
+    )
+    everything = _cells(client, "trades", ["desk"], "qty")
+
+    assert _totals(single, "desk") == {"fx": 21, "rates": 20}
+    assert _totals(ranged, "desk") == {"fx": 73, "rates": 70}
+    assert _totals(everything, "desk") == {"fx": 73, "rates": 70}
+
+
+def test_missing_partition_is_reported_as_not_found(client: TestClient, serve, lake):
+    serve(lake)
+
+    response = _cells(client, "trades", ["desk"], "qty", {"type": "single", "date": "2026-03-04"})
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "PARTITION_NOT_FOUND"
+
+
+def test_single_file_with_date_column_filters_by_date(client: TestClient, serve, lake):
+    serve(lake / "positions" / "positions.parquet")
+
+    hit = _cells(client, "positions", ["book"], "delta", {"type": "single", "date": "2026-03-02"})
+    miss = _cells(client, "positions", ["book"], "delta", {"type": "single", "date": "2026-03-09"})
+
+    assert _totals(hit, "book") == {"B1": 3.5}
+    assert miss.status_code == 200
+    assert miss.json()["cells"] == []
+
+
+def test_tuples_and_members_work_on_inferred_dataset(client: TestClient, serve, lake):
+    serve(lake)
+
+    tuples = client.post(
+        f"{API}/trades/query/tuples",
+        json={"fields": [{"field": "desk"}], "paging": {"limit": 10, "offset": 0}},
+    )
+    members = client.post(f"{API}/trades/query/members", json={"field": "desk"})
+
+    assert tuples.status_code == 200
+    assert [item["value"] for item in members.json()["items"]] == ["fx", "rates"]
+
+
+def test_single_date_narrows_glob_to_the_date_directory(serve, lake):
+    serve(lake)
+
+    single = build_base_relation("trades", DateRangeSingle(type="single", date="2026-03-03"), ["qty"])
+    ranged = build_base_relation(
+        "trades", DateRangeRange(type="range", start="2026-03-02", end="2026-03-03"), ["qty"]
+    )
+
+    assert single.params[0] == f"{lake}/trades/date=2026-03-03/**/*.parquet"
+    assert ranged.params[0] == f"{lake}/trades/**/*.parquet"
+
+
+def test_date_not_first_hive_key_keeps_full_glob(serve, tmp_path):
+    root = tmp_path / "bydesk"
+    _write(root / "desk=rates" / "date=2026-03-03" / "x.parquet", "SELECT 1::BIGINT AS qty")
+    serve(root)
+
+    relation = build_base_relation(
+        "bydesk", DateRangeSingle(type="single", date="2026-03-03"), ["qty"]
+    )
+
+    assert relation.params[0] == f"{root}/**/*.parquet"
+
+
+def test_yaml_overlays_inferred_entries_by_id(client: TestClient, serve, lake, tmp_path):
+    config = tmp_path / "datasets.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "datasets": [
+                    {"dataset_id": "trades", "display_name": "Desk Trades"},
+                    {"dataset_id": "extra", "fields": [{"name": "x", "type": "string"}]},
+                ]
+            }
+        )
+    )
+    serve(lake, config_path=config)
+
+    items = {item["id"]: item for item in client.get(API).json()["items"]}
+
+    assert set(items) == {"extra", "positions", "trades"}
+    assert items["trades"]["display_name"] == "Desk Trades"
+    # Fields and source still come from inference.
+    assert items["trades"]["field_count"] == 3
+    assert _cells(client, "trades", ["desk"], "qty").status_code == 200
+
+
+def test_merge_dataset_entries_yaml_keys_win():
+    inferred = [{"dataset_id": "a", "fields": [1], "source": {"uris": "x"}}]
+    configured = [{"dataset_id": "a", "fields": [2]}, {"dataset_id": "b"}, "junk"]
+
+    merged = merge_dataset_entries(inferred, configured)
+
+    assert merged == [
+        {"dataset_id": "a", "fields": [2], "source": {"uris": "x"}},
+        {"dataset_id": "b"},
+    ]
+
+
+def test_failed_refresh_keeps_previous_entries(serve, lake, monkeypatch):
+    serve(lake)
+    monkeypatch.setenv("QUERYSERVICE_SCHEMA_CACHE_TTL_SECONDS", "0.001")
+    get_settings.cache_clear()
+    before = datasets.load_datasets_config()["datasets"]
+
+    def _boom(_sources):
+        raise OSError("storage unavailable")
+
+    monkeypatch.setattr(datasets.infer, "infer_datasets", _boom)
+    datasets._inferred_state["loaded_at"] = 0.0
+    after = datasets.load_datasets_config()["datasets"]
+
+    assert [e["dataset_id"] for e in after] == [e["dataset_id"] for e in before]
+
+
+def test_new_partition_appears_after_refresh(serve, lake):
+    serve(lake)
+    assert datasets.get_time_dimension("trades")["max"] == "2026-03-05"
+
+    _write(lake / "trades" / "date=2026-03-06" / "part-0.parquet", "SELECT 'fx' AS desk, 1::BIGINT AS qty")
+    datasets.reset_cache()
+
+    assert datasets.get_time_dimension("trades")["max"] == "2026-03-06"
+
+
+def test_inferred_source_validates(serve, lake):
+    serve(lake)
+
+    source = datasets.get_dataset_source("trades")
+
+    assert isinstance(source, DatasetSourceConfig)
+    assert source.time_filter.column == "date"
+
+
+def test_summary_lines():
+    entries = [
+        {
+            "dataset_id": "trades",
+            "fields": [{"name": "desk"}, {"name": "qty", "is_measure": True}],
+            "source": {"partitions": [{"name": "date"}], "time_filter": {"column": "date"}},
+            "time_dimension": {"field": "date", "min": "2026-03-02", "max": "2026-03-05"},
+        },
+        {"dataset_id": "flat", "fields": [{"name": "book"}], "source": {}},
+    ]
+
+    assert summary_lines(entries) == [
+        "  trades: 1 dimensions; 1 measures; partitioned by date; 2026-03-02 to 2026-03-05",
+        "  flat: 1 dimensions; 0 measures; no date filter",
+    ]
+
+
+def test_serve_command_prints_summary_and_starts_uvicorn(serve, lake, monkeypatch, capsys):
+    serve(lake)  # registers env cleanup for the variables the command sets
+    started = {}
+    monkeypatch.setattr("uvicorn.run", lambda app, **kwargs: started.update(app=app, **kwargs))
+
+    assert main(["serve", str(lake), "--port", "8123"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Serving 2 dataset(s):" in out
+    assert "trades: 2 dimensions; 1 measures; partitioned by date" in out
+    assert started == {"app": "server.main:app", "host": "127.0.0.1", "port": 8123}
+
+
+def test_serve_command_fails_fast_on_empty_path(serve, tmp_path, monkeypatch, capsys):
+    serve(tmp_path)
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: pytest.fail("server should not start"))
+
+    assert main(["serve", str(tmp_path / "missing")]) == 1
+    assert "No parquet files found" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("sources", "expected_remote"),
+    [
+        ('["/data/risk"]', []),
+        ('["/data/risk", "s3://bucket/risk/"]', ["s3://bucket/risk/"]),
+    ],
+)
+def test_engine_loads_remote_support_only_for_remote_sources(monkeypatch, sources, expected_remote):
+    from server import engine
+
+    loaded = []
+    monkeypatch.setenv("QUERYSERVICE_SOURCES", sources)
+    monkeypatch.setenv("QUERYSERVICE_EXECUTION_MODE", "parquet_partitioned")
+    get_settings.cache_clear()
+    monkeypatch.setattr(engine.infer, "load_remote_support", lambda conn, uri: loaded.append(uri))
+
+    manager = engine.DuckDBManager()
+    manager.initialize()
+    manager.shutdown()
+
+    assert loaded == expected_remote

@@ -60,9 +60,6 @@ def _path_dataset_id(request: Request) -> str:
 
 def _time_filter_metadata(dataset_id: str) -> tuple[bool, str | None]:
     """Describe whether date_range is actively applied for dataset execution."""
-    settings = get_settings()
-    if settings.execution_mode != "parquet_partitioned":
-        return True, "date"
     source = datasets.get_dataset_source(dataset_id)
     if source is None:
         return True, "date"

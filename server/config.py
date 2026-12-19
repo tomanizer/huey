@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     # Optional: path to datasets config YAML (for dataset/schema loader)
     datasets_config_path: str | None = None
 
+    # Optional: parquet files, globs or directories/prefixes to infer datasets from
+    # (comma-separated or JSON array). Set by `python -m server serve`.
+    sources: str | None = None
+
     # Sample data seeding (disable in production)
     seed_sample_data: bool = False
 
@@ -101,6 +105,15 @@ class Settings(BaseSettings):
     # Query execution
     execution_mode: Literal["sample_table", "parquet_partitioned"] = "sample_table"
     partition_base_path: str | None = None
+
+    @property
+    def source_list(self) -> list[str]:
+        raw = (self.sources or "").strip()
+        if not raw:
+            return []
+        if raw.startswith("["):
+            return [str(item).strip() for item in json.loads(raw) if str(item).strip()]
+        return [item.strip() for item in raw.split(",") if item.strip()]
 
     @property
     def api_key_list(self) -> list[str]:

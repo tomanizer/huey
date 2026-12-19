@@ -16,8 +16,9 @@ from typing import Any
 
 import duckdb
 
+from server import infer
 from server.config import get_settings
-from server.errors import DatasetUnavailableError
+from server.errors import DatasetUnavailableError, PartitionNotFoundError
 
 logger = logging.getLogger("query_service.engine")
 
@@ -28,6 +29,11 @@ def is_missing_table_error(exc: Exception) -> bool:
         return False
     msg = str(exc).lower()
     return "table with name" in msg and "does not exist" in msg
+
+
+def is_no_files_error(exc: Exception) -> bool:
+    """Return True when a parquet glob matched no files (e.g. a missing partition)."""
+    return isinstance(exc, duckdb.IOException) and "No files found that match the pattern" in str(exc)
 
 
 class QueryCancelHandle:
@@ -84,8 +90,15 @@ class DuckDBManager:
         db_path = data_dir if data_dir else database
         self._conn = duckdb.connect(db_path)
         self._apply_runtime_tuning(self._conn, settings)
-        if getattr(settings, "execution_mode", None) == "parquet_partitioned":
+        sources = list(getattr(settings, "source_list", []))
+        remote_sources = [uri for uri in sources if infer.is_remote(uri)]
+        for uri in remote_sources:
+            infer.load_remote_support(self._conn, uri)
+        # Without explicit sources, partitioned mode reads the configured bucket.
+        # Local-only sources need no extension, so serving a folder works offline.
+        if not sources and getattr(settings, "execution_mode", None) == "parquet_partitioned":
             self._conn.execute("INSTALL httpfs; LOAD httpfs;")
+        if remote_sources or (not sources and getattr(settings, "execution_mode", None) == "parquet_partitioned"):
             logger.info("DuckDB httpfs extension loaded for S3/HTTP parquet")
         logger.info("DuckDB connection opened", extra={"database": db_path})
 
@@ -267,6 +280,8 @@ class DuckDBManager:
             except Exception as exc:
                 if dataset_id and is_missing_table_error(exc):
                     raise DatasetUnavailableError(dataset_id) from exc
+                if dataset_id and is_no_files_error(exc):
+                    raise PartitionNotFoundError(dataset_id, []) from exc
                 raise
             finally:
                 if cancel_handle is not None:

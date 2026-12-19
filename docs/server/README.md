@@ -94,6 +94,24 @@ Review the output before use: roles and the time filter are heuristics. For `s3:
 
 ## 4. Running the Server
 
+### Serving parquet files without config
+
+```bash
+PYTHONPATH=. ./.venv-server/bin/python -m server serve /data/risk/
+PYTHONPATH=. ./.venv-server/bin/python -m server serve s3://bucket/risk/ --host 0.0.0.0 --port 8000
+```
+
+`serve` infers datasets from the given files, globs or directories/prefixes (same rules as `inspect` above), prints what it found, and starts the API. No `datasets.yaml` is needed and the bundled example YAML is not loaded.
+
+- **Overrides**: `--config datasets.yaml` overlays YAML entries on inferred ones by `dataset_id`. YAML keys win, so an entry with only `dataset_id` and `display_name` renames a dataset and keeps its inferred fields and source. YAML-only datasets are added.
+- **Refresh**: inference is re-run every `QUERYSERVICE_SCHEMA_CACHE_TTL_SECONDS`, so new partitions and columns appear without a restart. If a refresh fails, the previous datasets stay available.
+- **Date ranges**: a single-date request on a dataset whose first hive key is the date column reads only that date directory. A date with no partition returns `404 PARTITION_NOT_FOUND`. Range requests scan the dataset glob and rely on DuckDB partition pruning, so gaps in the range are fine.
+- **Datasets without a date column** are queried without `date_range`.
+- **Binding**: the default host is `127.0.0.1`. Authentication is off unless configured, so set `QUERYSERVICE_AUTH_ENABLED` and `QUERYSERVICE_API_KEYS` before binding to `0.0.0.0`.
+- **Remote storage**: the `httpfs` extension is installed only when a source is remote, so serving a local folder works offline.
+
+The same behaviour is available without the command by setting `QUERYSERVICE_SOURCES` (comma-separated or JSON array) and starting the app as below.
+
 ### Development
 
 From repo root:

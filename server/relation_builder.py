@@ -124,6 +124,37 @@ def _expand_date_partition_uris(
     return [f"{base}/{partition_column}={d}/*.parquet" for d in dates]
 
 
+_RECURSIVE_GLOB = "/**/*.parquet"
+
+
+def _single_date_partition_uri(
+    uri: str,
+    date_range: DateRange,
+    source: datasets.DatasetSourceConfig,
+) -> str | None:
+    """Narrow a recursive glob to one date directory, or None if not possible.
+
+    Applies when one day is requested and the date filter column is the first
+    hive key, so object stores list one day instead of the whole history.
+    Ranges keep the full glob: DuckDB fails a query if any glob in a list
+    matches nothing, and ranges routinely span days with no partition.
+    """
+    time_filter = source.time_filter
+    base = uri[: -len(_RECURSIVE_GLOB)]
+    if (
+        not isinstance(date_range, DateRangeSingle)
+        or time_filter is None
+        or time_filter.type != "date"
+        or not uri.endswith(_RECURSIVE_GLOB)
+        or "*" in base
+        or not source.partitions
+        or source.partitions[0].name != time_filter.column
+    ):
+        return None
+    day = date.fromisoformat(date_range.date).isoformat()
+    return f"{base}/{time_filter.column}={day}{_RECURSIVE_GLOB}"
+
+
 def _build_parquet_source_relation(
     dataset_id: str,
     date_range: DateRange,
@@ -139,12 +170,17 @@ def _build_parquet_source_relation(
         source.time_filter is not None
         and len(uris) == 1
         and "*" not in uris[0]
+        and not uris[0].lower().endswith(".parquet")
     ):
         uris = _expand_date_partition_uris(
             uris[0],
             date_range,
             source.time_filter.column,
         )
+    elif date_range is not None and len(uris) == 1:
+        narrowed = _single_date_partition_uri(uris[0], date_range, source)
+        if narrowed:
+            uris = [narrowed]
     if source.max_files is not None and len(uris) > source.max_files:
         raise DatasetConfigError(
             dataset_id,
@@ -249,9 +285,6 @@ def _build_legacy_partition_relation(
 
 def required_relation_columns(dataset_id: str) -> set[str]:
     """Return implicit columns required by base-relation planning (e.g., time filters)."""
-    settings = get_settings()
-    if settings.execution_mode != "parquet_partitioned":
-        return {"date"}
     source = datasets.get_dataset_source(dataset_id)
     if source is None:
         return {"date"}
@@ -268,14 +301,14 @@ def build_base_relation(
     """
     Build the base relation (FROM source) for a query.
 
+    - dataset with a configured or inferred source: reads its parquet files
+    - parquet_partitioned without a source: legacy bucket/base-path layout
     - sample_table: uses the seeded DuckDB table named after dataset_id
-    - parquet_partitioned: reads partitioned parquet paths with projection pushdown
     """
-    settings = get_settings()
-    if settings.execution_mode == "parquet_partitioned":
-        source = datasets.get_dataset_source(dataset_id)
-        if source is not None:
-            return _build_parquet_source_relation(dataset_id, date_range, required_columns, source)
+    source = datasets.get_dataset_source(dataset_id)
+    if source is not None:
+        return _build_parquet_source_relation(dataset_id, date_range, required_columns, source)
+    if get_settings().execution_mode == "parquet_partitioned":
         return _build_legacy_partition_relation(dataset_id, date_range, required_columns)
 
     quoted = quote_identifier(dataset_id)
