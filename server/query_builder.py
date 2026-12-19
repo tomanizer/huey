@@ -534,9 +534,13 @@ def build_cells_sql(
                 row_limit = f" LIMIT {limit_val} OFFSET {offset_val}"
             elif offset_val:
                 row_limit = f" OFFSET {offset_val}"
-        ctes.append(
-            f"{row_cte_name} AS (SELECT DISTINCT {row_select_cols} FROM {root_table}{row_order}{row_limit})"
-        )
+        if row_limit:
+            ctes.append(
+                f"{row_cte_name} AS (SELECT DISTINCT {row_select_cols} FROM {root_table}{row_order}{row_limit})"
+            )
+        else:
+            # An unbounded window keeps every row, so the join would only cost a second scan.
+            row_cte_name = None
 
     col_window = query.columns
     col_cte_name = None
@@ -552,9 +556,12 @@ def build_cells_sql(
                 col_limit = f" LIMIT {limit_val} OFFSET {offset_val}"
             elif offset_val:
                 col_limit = f" OFFSET {offset_val}"
-        ctes.append(
-            f"{col_cte_name} AS (SELECT DISTINCT {col_select_cols} FROM {root_table}{col_order}{col_limit})"
-        )
+        if col_limit:
+            ctes.append(
+                f"{col_cte_name} AS (SELECT DISTINCT {col_select_cols} FROM {root_table}{col_order}{col_limit})"
+            )
+        else:
+            col_cte_name = None
 
     with_clause = f"WITH {', '.join(ctes)}"
 

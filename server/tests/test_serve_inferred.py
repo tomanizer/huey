@@ -363,3 +363,16 @@ def test_serve_command_ui_flags(serve, lake, tmp_path, monkeypatch, capsys, flag
     out = capsys.readouterr().out
     assert ("Pivot UI: http://127.0.0.1:8000/" in out) is expect_ui
     assert (os.environ.get("QUERYSERVICE_UI_DIR") == str(tmp_path)) is expect_ui
+
+
+def test_cells_keep_the_group_of_a_null_dimension(serve, tmp_path, client):
+    _write(
+        tmp_path / "risk" / "trades" / "part-0.parquet",
+        "SELECT * FROM (VALUES ('rates', 1::BIGINT), (NULL, 5::BIGINT), (NULL, 7::BIGINT)) t(desk, qty)",
+    )
+    serve(tmp_path / "risk")
+
+    response = _cells(client, "trades", ["desk"], "qty")
+
+    assert response.status_code == 200
+    assert _totals(response, "desk") == {"rates": 1, None: 12}

@@ -305,6 +305,7 @@ Request body fields:
 - `window.rows` and `window.columns` (optional):
   - `offset` (`>=0`)
   - `limit` (`>=1`)
+  - A window that holds the whole axis costs nothing extra. A smaller window adds one scan per windowed axis to find its members, and leaves out groups whose dimension value is null.
 - `filters` (optional)
 - `filters[*].operator` supports the same 10 case-insensitive operators as tuples/cells
 
