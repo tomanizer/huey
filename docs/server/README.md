@@ -67,6 +67,23 @@ Environment variables are loaded from `.env` in the working directory (optional)
 
 For all environment variables and defaults, see [Configuration Reference](./configuration-reference.md).
 
+### Generating dataset config from parquet files
+
+Instead of writing `datasets.yaml` by hand, infer it from the files:
+
+```bash
+PYTHONPATH=. ./.venv-server/bin/python -m server inspect s3://bucket/risk/ > datasets.yaml
+```
+
+Each argument is a parquet file, a glob, or a directory/prefix (local or `s3://`, `https://`, ...). The command reads only file listings and one parquet footer per dataset.
+
+- **Datasets**: the directories between the root and the first hive segment (`key=value`) name the dataset. `risk/trades/date=2026-03-01/x.parquet` is dataset `trades`; `risk/date=.../x.parquet` is one dataset named `risk`.
+- **Field types**: taken from the last file in path order (the latest partition for ISO-dated layouts). Nested and binary columns are skipped and listed in the dataset `description`.
+- **Roles**: floats and decimals are measures. Integers are measures unless the name ends in an identifier or calendar token (`id`, `code`, `key`, `year`, ...). Everything else, including hive keys, is a dimension.
+- **Time filter**: a date/timestamp-typed hive key, otherwise a date/timestamp column with a date-like name (`date`, `cob`, `business_date`, `trade_date`, ...). Non-ISO keys such as `cob=20260301` get no time filter.
+
+Review the output before use: roles and the time filter are heuristics. For `s3://` URIs the command tries the standard AWS credential chain.
+
 ### Local development vs production
 
 - Local dev defaults to in-memory DuckDB when `QUERYSERVICE_DATA_DIR` is unset.
