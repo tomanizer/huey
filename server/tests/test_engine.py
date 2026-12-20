@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import time
 
 import duckdb
 import pytest
@@ -200,17 +201,27 @@ class TestDuckDBManager:
             row_count = 100_000_000
             expected_sum = row_count * (row_count - 1) // 2
 
-            slow_query = f"SELECT sum(i) FROM range({row_count}) t(i)"
+            # The target query is far too long to finish on its own, so the test
+            # does not depend on how fast the machine is.
             first_task = asyncio.create_task(
-                mgr.execute_sql_async(slow_query, cancel_handle=first_handle)
+                mgr.execute_sql_async(
+                    "SELECT sum(i) FROM range(100000000000) t(i)", cancel_handle=first_handle
+                )
             )
             second_task = asyncio.create_task(
-                mgr.execute_sql_async(slow_query, cancel_handle=second_handle)
+                mgr.execute_sql_async(
+                    f"SELECT sum(i) FROM range({row_count}) t(i)", cancel_handle=second_handle
+                )
             )
 
-            await asyncio.sleep(0.1)
-            first_handle.cancel()
+            # An interrupt sent before the query has started is lost, so keep
+            # cancelling until the target query ends.
+            deadline = time.monotonic() + 30
+            while not first_task.done() and time.monotonic() < deadline:
+                first_handle.cancel()
+                await asyncio.sleep(0.01)
 
+            assert first_task.done(), "target query was not interrupted"
             with pytest.raises(duckdb.InterruptException, match="Interrupted"):
                 await first_task
             assert await second_task == [[expected_sum]]
