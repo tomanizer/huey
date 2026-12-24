@@ -27,6 +27,8 @@ import { AttributeUi } from '../AttributeUi/AttributeUi.js';
 import { FilterDialog } from '../FilterUi/FilterUi.js';
 import { PivotTableUiHighlighting } from './PivotTableUiHighlighting.js';
 import { showErrorDialog } from '../ErrorDialog/ErrorDialog.js';
+import { DuckDbDataSource } from '../DataSource/duckdb/DuckDbDataSource.js';
+import { ExportUi } from '../ExportUi/ExportDialog.js';
 import { copyToClipboard } from '../util/clipboard/clipboard.js';
 import { getDuckDbLiteralForValue, quoteStringLiteral } from '../util/sql/SQLHelper.js';
 import {
@@ -2434,7 +2436,7 @@ export class PivotTableUi extends EventEmitter {
       case 'pivotTableContextMenuItemCopyTable':
         exportSettings.exportResultShapePivot = !(exportSettings.exportResultShapeTable = false);
         break;
-      case 'pivotTableContextMenuItemCopyColumn':
+      case 'pivotTableContextMenuItemCopyColumn': {
         // find the physical column index
         let columnIndex = 0;
         let cell = contextMenuContext;
@@ -2468,7 +2470,7 @@ export class PivotTableUi extends EventEmitter {
             tableHeaderRow = tableHeaderRows.item(i);
             cells = tableHeaderRow.childNodes;
             cell = cells.item(columnIndex);
-            if (i < columnsAxisItems.length){
+            if (columnsAxisItems && i < columnsAxisItems.length){
               queryAxisItem = columnsAxisItems[i];
               itemId = QueryAxisItem.getIdForQueryAxisItem(queryAxisItem);
               filterAxisItem = filterAxisItems.find((filterAxisItem) =>{
@@ -2504,7 +2506,8 @@ export class PivotTableUi extends EventEmitter {
           }
         }
         break;
-      case 'pivotTableContextMenuItemCopyRow':
+      }
+      case 'pivotTableContextMenuItemCopyRow': {
 
         // find the physical row index
         let row = contextMenuContext.parentNode;
@@ -2516,7 +2519,7 @@ export class PivotTableUi extends EventEmitter {
 
         row = contextMenuContext.parentNode;
         if (row.parentNode === tableHeaderDom) {
-          if (rowIndex < columnsAxisItems.length){
+          if (columnsAxisItems && rowIndex < columnsAxisItems.length){
             // this is a simple axis query on 1 column axis item.
             delete queryModelAxes[QueryModel.AXIS_ROWS];
             delete queryModelAxes[QueryModel.AXIS_CELLS];
@@ -2540,6 +2543,7 @@ export class PivotTableUi extends EventEmitter {
             queryModelAxes[QueryModel.AXIS_FILTERS] = filterAxisItems = [];
           }
 
+          let cell;
           for (let i = 0; i < numRowHeaders; i++){
             cell = cells.item(i);
             if (i < rowsAxisItems.length){
@@ -2580,6 +2584,7 @@ export class PivotTableUi extends EventEmitter {
         else {
         }
         break;
+      }
       default:
         // we didn't expect This
         throw new Error(`Unrecognized context menu option "${id}"`);
@@ -2605,8 +2610,8 @@ export class PivotTableUi extends EventEmitter {
       showErrorDialog(error);
     }
     finally {
+      busyDialog.close();
     }
-    busyDialog.close();
   }
 }
 
